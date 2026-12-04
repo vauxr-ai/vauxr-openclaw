@@ -60,6 +60,8 @@ interface ActiveVauxrTurn {
   deviceId: string;
   protocolRunId: string;
   collect?: (text: string) => void;
+  consultRunId?: string;
+  yielded?: true;
   error?: boolean;
   outboundSequence: number;
   spokenPreambleItems?: Set<string>;
@@ -359,7 +361,8 @@ export class VauxrBridge {
         if (this.realtimeRequests.size >= 4096) throw new Error("Realtime request capacity reached; reconnect integration");
         const previous = this.realtimeTails.get(deviceId) ?? Promise.resolve();
         work = previous.catch(() => undefined).then(async () => {
-          this.conversations ??= new RealtimeConversations(this.api.config, resolveTargetAgentId(this.api.config));
+          this.conversations ??= new RealtimeConversations(this.api.config, resolveTargetAgentId(this.api.config),
+            message => this.api.logger.warn(message));
           if (operation === "bootstrap") return this.conversations.bootstrap(deviceId, session, frame.deviceDisplayName);
           if (operation === "release") return this.conversations.release(deviceId, session);
           this.conversations.scope(deviceId, session);
@@ -370,12 +373,12 @@ export class VauxrBridge {
             let text = "";
             // This is a new consultation, not replay of prior turns. Full voice
             // history was recorded without dispatch. Only this request runs tools.
-            await this.dispatchTranscript(deviceId,
+            const yielded = await this.dispatchTranscript(deviceId,
               "Realtime voice consultation. Use the recorded conversation for context. " +
               "Resolve only the latest outstanding request, do not repeat completed actions. " +
               "Return results to the voice assistant; do not announce or send another reply.\n" + payload.request,
               frame.deviceDisplayName, delta => { text += delta; });
-            return { text };
+            return { text, ...(yielded ? { yielded } : {}) };
           }
           throw new Error("Unsupported realtime operation");
         });
@@ -390,7 +393,7 @@ export class VauxrBridge {
     }
   }
 
-  private async dispatchTranscript(deviceId: string, text: string, deviceDisplayName?: unknown, collect?: (text: string) => void, uiContext?: UIContext): Promise<void> {
+  private async dispatchTranscript(deviceId: string, text: string, deviceDisplayName?: unknown, collect?: (text: string) => void, uiContext?: UIContext): Promise<true | undefined> {
     const cfg = (this.api as { config?: OpenClawConfig }).config as OpenClawConfig;
     // Construct the sessionKey in the same form the old subagent.run path
     // ended up producing after openclaw's internal normalization
@@ -488,6 +491,10 @@ export class VauxrBridge {
                     onAgentRunStart: (runId) => {
                       if (this.activeRuns.get(deviceId) === activeTurn) {
                         this.runIdToTurn.set(runId, activeTurn);
+                        if (collect && activeTurn.consultRunId !== runId) {
+                          activeTurn.consultRunId = runId;
+                          activeTurn.yielded = undefined;
+                        }
                       }
                     },
                   },
@@ -518,6 +525,7 @@ export class VauxrBridge {
         },
       });
       if (collect && activeTurn.error) throw new Error("Backend consultation failed");
+      if (collect && this.ownsTurn(activeTurn)) return activeTurn.yielded;
     } catch (err) {
       this.api.logger.warn(
         "[vauxr-bridge] Transcript dispatch failed",
@@ -534,12 +542,13 @@ export class VauxrBridge {
       // runDispatch), so by this point all events have fired and the turn is
       // done. Only this exact turn may clean up its correlation state; an
       // unresolved retired dispatch may finish after a replacement starts.
-      if (this.activeRuns.get(deviceId) !== activeTurn) return;
-      this.activeRuns.delete(deviceId);
-      this.sentinelBuffer.delete(deviceId);
-      this.sentinelMode.delete(deviceId);
-      for (const [rid, turn] of this.runIdToTurn) {
-        if (turn === activeTurn) this.runIdToTurn.delete(rid);
+      if (this.ownsTurn(activeTurn)) {
+        this.activeRuns.delete(deviceId);
+        this.sentinelBuffer.delete(deviceId);
+        this.sentinelMode.delete(deviceId);
+        for (const [rid, turn] of this.runIdToTurn) {
+          if (turn === activeTurn) this.runIdToTurn.delete(rid);
+        }
       }
     }
   }
@@ -558,6 +567,10 @@ export class VauxrBridge {
       if (!active || this.activeRuns.get(active.deviceId) !== active) return;
       if (active.collect) {
         if (event.stream === "assistant" && typeof event.data["delta"] === "string") active.collect(event.data["delta"]);
+        if (event.runId === active.consultRunId && event.stream === "lifecycle" &&
+            event.data["phase"] === "end" && event.data["yielded"] === true) {
+          active.yielded = true;
+        }
         if (event.stream === "error") active.error = true;
         return;
       }
