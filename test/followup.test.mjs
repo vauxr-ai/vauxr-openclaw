@@ -238,3 +238,21 @@ test('confirmation expiry is bounded and cannot retry or turn a late ACK into su
   await assert.rejects(outbound(), /eligible follow-up/);
   assert.equal(frames.length, 1);
 });
+
+test('yielded settle accepts only canonical context matching its exact device and producer session', async t => {
+  const { bridge, frames, emit, outbound, result } = fixture(t);
+  const context = runId => ({ ...wake(runId, 'subagent_settle'), channel: 'vauxr', chatId: A, channelId: A });
+  assert.equal(await bridge.openFollowup({ ...context('wrong-context'), chatId: B }), undefined);
+  assert.equal(await bridge.openFollowup({ ...context('wrong-source'),
+    inputProvenance: { kind: 'internal_system', sourceTool: 'subagent_settle' } }), undefined);
+  assert.equal(await bridge.openFollowup(context('settle')), DEVICE_A);
+  emit({ runId: 'settle', stream: 'assistant', data: { text: 'raw completion' } });
+  await assert.rejects(outbound({ sessionKey: B }), /eligible follow-up/);
+  await assert.rejects(outbound({ to: DEVICE_B }), /eligible follow-up/);
+  assert.deepEqual(frames, []);
+  const reply = outbound();
+  result(frames[0].wire, 'held');
+  await reply;
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.equal(frames.length, 1);
+});

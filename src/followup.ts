@@ -37,9 +37,9 @@ export class FollowupGate {
     else return;
     if (current || source?.kind !== "inter_session" || !source.sourceSessionKey ||
         source.sourceSessionKey === sessionKey ||
-        (source.sourceTool !== "sessions_send" && source.sourceTool !== "subagent_announce")) return;
+        (source.sourceTool !== "sessions_send" && source.sourceTool !== "subagent_announce" && source.sourceTool !== "subagent_settle")) return;
     if (ctx.channel === "vauxr" &&
-        ((ctx.chatId && ctx.chatId !== deviceId) || (ctx.channelId && ctx.channelId !== deviceId))) return;
+        [ctx.chatId, ctx.channelId].some(target => target && target !== deviceId && target !== sessionKey)) return;
     const key = createHash("sha256").update(JSON.stringify(["vauxr-followup", sessionKey, deviceId, runId])).digest("hex");
     this.windows.set(sessionKey, { deviceId, runId, key,
       expiresAt: this.now() + WAKE_TTL_MS, claimed: false, verified: false });

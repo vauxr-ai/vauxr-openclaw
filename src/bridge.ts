@@ -1,4 +1,4 @@
-import { isCanonicalDeviceId, voiceContext } from "./voice_context.js";
+import { deviceIdFromVoiceSession, isCanonicalDeviceId, voiceContext } from "./voice_context.js";
 import { RealtimeConversations } from "./realtime.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocket from "ws";
@@ -702,10 +702,8 @@ export class VauxrBridge {
     const socket = this.ws;
     if (!runId || !sessionKey || !this.deviceRoster || !this.authenticated ||
         socket?.readyState !== WebSocket.OPEN) return;
-    const prefix = voiceContext(resolveTargetAgentId(this.api.config), "").SessionKey!;
-    if (!sessionKey.startsWith(prefix)) return;
-    const deviceId = sessionKey.slice(prefix.length);
-    if (!isCanonicalDeviceId(deviceId)) return;
+    const deviceId = deviceIdFromVoiceSession(resolveTargetAgentId(this.api.config), sessionKey);
+    if (!deviceId) return;
     if (!this.followups.open(ctx, deviceId)) return;
 
     if (!await this.isConnectedDevice(deviceId) || this.activeRuns.has(deviceId)) {
@@ -781,7 +779,7 @@ export class VauxrBridge {
  *   5. "default" sentinel (last resort — produces an obviously-wrong key the
  *      operator can spot in logs)
  */
-function resolveTargetAgentId(cfg: OpenClawConfig): string {
+export function resolveTargetAgentId(cfg: OpenClawConfig): string {
   const raw = cfg as Record<string, unknown>;
   const fromChannels = (raw.channels as Record<string, unknown> | undefined)?.vauxr as
     | { targetAgent?: string }
