@@ -1,5 +1,9 @@
 import type { MsgContext } from "openclaw/plugin-sdk/reply-runtime";
 
+export function isCanonicalDeviceId(id: string): boolean {
+  return id.length === 68 && /^dev_[a-f0-9]{64}$/.test(id);
+}
+
 /** Standard and Realtime share this device/session mapping. deviceId must come from the authenticated server. A validated friendly label
  * affects display only: sender, history key and tool policy continue using deviceId.
  * Timestamp uses milliseconds, unlike enrollment deadlines (Unix seconds). */

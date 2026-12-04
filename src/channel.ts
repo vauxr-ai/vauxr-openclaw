@@ -2,6 +2,7 @@ import { createChatChannelPlugin, createChannelPluginBase } from "openclaw/plugi
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./defaults.js";
 import { deliverCurrentTurnText, hasCurrentTurnContext } from "./bridge.js";
 import { createTopLevelChannelConfigBase } from "openclaw/plugin-sdk/channel-config-helpers";
+import { isCanonicalDeviceId } from "./voice_context.js";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 
 /** The server integration is a single OpenClaw account, not one account per device. */
@@ -81,6 +82,22 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
     },
   },
 });
+
+vauxrPlugin.messaging = {
+  targetResolver: {
+    hint: "Use the exact connected Vauxr device ID (dev_ followed by 64 lowercase hex characters).",
+    // The host accepts ID-like targets when resolveTarget returns null. Keep
+    // them on the strict lookup path so unknown and offline IDs fail closed.
+    looksLikeId: () => false,
+    async resolveTarget({ input, accountId, preferredKind }) {
+      if (!isCanonicalDeviceId(input) || (accountId != null && accountId !== "default") ||
+          (preferredKind != null && preferredKind !== "user")) return null;
+      const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
+      if (!await runtime?.isConnectedDevice(input)) return null;
+      return { to: input, kind: "user", source: "normalized" };
+    },
+  },
+};
 
 // Configuration presence and authenticated connectivity are distinct.
 vauxrPlugin.config.isConfigured = (_account: unknown, cfg: OpenClawConfig) => Boolean(resolveSection(cfg)?.url);

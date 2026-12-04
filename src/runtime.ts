@@ -22,6 +22,9 @@ export class VauxrRuntime {
     this.bridge = new VauxrBridge(api, config, this.auth);
   }
   isOwnedBy(api: OpenClawPluginApi): boolean { return this.api === api; }
+  isConnectedDevice(deviceId: string): Promise<boolean> {
+    return this.bridge.isConnectedDevice(deviceId);
+  }
   openFollowup(ctx: Parameters<VauxrBridge["openFollowup"]>[0]): Promise<string | undefined> {
     return this.bridge.openFollowup(ctx);
   }

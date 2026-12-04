@@ -1,4 +1,4 @@
-import { voiceContext } from "./voice_context.js";
+import { isCanonicalDeviceId, voiceContext } from "./voice_context.js";
 import { RealtimeConversations } from "./realtime.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocket from "ws";
@@ -680,6 +680,19 @@ export class VauxrBridge {
     });
   }
 
+  async isConnectedDevice(deviceId: string): Promise<boolean> {
+    const socket = this.ws;
+    if (!isCanonicalDeviceId(deviceId) || !this.deviceRoster || !this.authenticated ||
+        socket?.readyState !== WebSocket.OPEN) return false;
+    try {
+      const roster = await this.deviceRoster.listDevices();
+      // An HTTP snapshot cannot authorize a replacement Agent socket. The
+      // server still checks the device route when it receives a follow-up.
+      return this.ws === socket && this.authenticated && socket.readyState === WebSocket.OPEN &&
+        roster.some(device => device.id === deviceId && device.state !== "offline");
+    } catch { return false; }
+  }
+
   async openFollowup(ctx: Parameters<FollowupGate["open"]>[0]): Promise<string | undefined> {
     const { runId, sessionKey } = ctx;
     const socket = this.ws;
@@ -688,18 +701,10 @@ export class VauxrBridge {
     const prefix = voiceContext(resolveTargetAgentId(this.api.config), "").SessionKey!;
     if (!sessionKey.startsWith(prefix)) return;
     const deviceId = sessionKey.slice(prefix.length);
-    if (!/^dev_[a-f0-9]{64}$/.test(deviceId)) return;
+    if (!isCanonicalDeviceId(deviceId)) return;
     if (!this.followups.open(ctx, deviceId)) return;
 
-    // Check the authenticated roster, not timestamps or cached voice activity.
-    // The server still verifies the exact device socket at playback time.
-    let connected = false;
-    try {
-      connected = (await this.deviceRoster.listDevices()).some(device =>
-        device.id === deviceId && device.state !== "offline");
-    } catch { /* Unverifiable routes stay chat-only. */ }
-    if (!connected || this.ws !== socket || !this.authenticated ||
-        socket.readyState !== WebSocket.OPEN || this.activeRuns.has(deviceId)) {
+    if (!await this.isConnectedDevice(deviceId) || this.activeRuns.has(deviceId)) {
       this.followups.close(runId);
       return;
     }
