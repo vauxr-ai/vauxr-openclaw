@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 344" width="840" height="344" role="img" aria-labelledby="title desc">
+  <title id="title">VXR-11: one explicit follow-up to the conversation’s device</title>
+  <desc id="desc">An authenticated device roster verifies the exact connected device without a recent voice turn. A trusted inter-session wake may open one short-lived send window. The send must match the producer session and exact conversation device. The authenticated Agent socket sends once; all other paths stay chat-only.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#78b7f5"/></marker>
+  </defs>
+  <rect width="840" height="344" rx="20" fill="#101a2e"/>
+  <g font-family="system-ui, sans-serif" fill="#eff6ff">
+    <text x="28" y="39" font-size="23" font-weight="700">One spoken follow-up, only on the conversation’s device</text>
+    <text x="28" y="66" font-size="15" fill="#a8bcd8">The active voice reply path is unchanged · Vauxr OpenClaw plugin</text>
+    <g fill="#192c47" stroke="#40648c">
+      <rect x="28" y="96" width="232" height="96" rx="12"/>
+      <rect x="304" y="96" width="232" height="96" rx="12"/>
+      <rect x="580" y="96" width="232" height="96" rx="12"/>
+      <rect x="28" y="234" width="370" height="82" rx="12"/>
+      <rect x="442" y="234" width="370" height="82" rx="12"/>
+    </g>
+    <g stroke="#78b7f5" stroke-width="2" fill="none" marker-end="url(#arrow)">
+      <path d="M260 144H298"/>
+      <path d="M536 144H574"/>
+      <path d="M420 192V211H213V228"/>
+      <path d="M696 192V211H627V228"/>
+    </g>
+    <g font-size="16" font-weight="700">
+      <text x="44" y="123">Authenticated device roster</text>
+      <text x="320" y="123">Trusted inter-session wake</text>
+      <text x="596" y="123">Claim and send once</text>
+      <text x="44" y="263">Chat only</text>
+      <text x="458" y="263">Authenticated /agent socket</text>
+    </g>
+    <g font-size="14" fill="#c7d9ef">
+      <text x="44" y="149">Check that device A is online</text><text x="44" y="169">for its canonical session</text>
+      <text x="320" y="149">Open up to 90 seconds for</text><text x="320" y="169">this wake and producer session</text>
+      <text x="596" y="149">Require exact session and A</text><text x="596" y="169">Never fall back to device B</text>
+      <text x="44" y="287">Missing authority, end, error, or expiry.</text><text x="44" y="305">No assistant deltas or tool output are spoken.</text>
+      <text x="458" y="287">One stable key; server checks device authority.</text><text x="458" y="305">No reconnect retry after an uncertain result.</text>
+    </g>
+  </g>
+</svg>

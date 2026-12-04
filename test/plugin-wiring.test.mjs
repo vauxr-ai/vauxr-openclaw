@@ -40,8 +40,8 @@ test('entry introspection registers safe commands/tools, preserves custom voice 
   assert.deepEqual(tools.map(x=>x.name).sort(), ['vauxr_announce','vauxr_context_action','vauxr_control','vauxr_devices','vauxr_pairing','vauxr_ui_agent_name_update','vauxr_ui_context_read']);
   assert.equal(commands[0].requireAuth, true);
   assert.deepEqual(commands[0].requiredScopes, ['operator.admin']);
-  assert.equal(hooks[0].callback({}, { sessionKey: 'agent:assistant:vauxr:device' }).appendSystemContext, 'Custom voice prompt');
-  assert.equal(hooks[0].callback({}, { sessionKey: 'agent:assistant:chat' }), undefined);
+  assert.equal((await hooks[0].callback({}, { sessionKey: 'agent:assistant:vauxr:device' })).appendSystemContext, 'Custom voice prompt');
+  assert.equal(await hooks[0].callback({}, { sessionKey: 'agent:assistant:chat' }), undefined);
   const result = await commands[0].handler({ args: 'status' });
   assert.match(result.text, /unpaired/);
   assert.equal(existsSync(directory), false);

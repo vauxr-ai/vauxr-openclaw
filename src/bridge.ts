@@ -6,10 +6,12 @@ import { endpoints } from "./transport.js";
 import type { VauxrAuth } from "./auth.js";
 import type { OpenClawPluginApi, OpenClawConfig } from "openclaw/plugin-sdk/core";
 import type { MsgContext } from "openclaw/plugin-sdk/reply-runtime";
+import { FollowupGate } from "./followup.js";
+import { VauxrAPIClient } from "./api-client.js";
 
 /** Vauxr protocol frames sent by vauxr to the channel plugin */
 interface VauxrInboundFrame {
-  type: "agent.realtime.request" | "agent.transcript" | "agent.device_state" | "agent.ready" | "agent.ui.result" | "error";
+  type: "agent.realtime.request" | "agent.transcript" | "agent.device_state" | "agent.ready" | "agent.ui.result" | "agent.followup.result" | "error";
   uiContext?: UIContext;
   result?: unknown;
   error?: string;
@@ -26,6 +28,8 @@ interface VauxrInboundFrame {
   code?: string;
   message?: string;
   agentId?: string;
+  idempotencyKey?: string;
+  status?: string;
 }
 
 /** Vauxr protocol frames sent by the channel plugin to vauxr */
@@ -34,6 +38,7 @@ type VauxrOutboundFrame =
   | { type: "agent.auth"; token: string }
   | { type: "agent.ui.action"; deviceId: string; requestId: string; action: Record<string, unknown> }
   | { type: "agent.ui.name.update"; deviceId: string; requestId: string; resourceId: string; newValue: string }
+  | { type: "agent.followup"; deviceId: string; idempotencyKey: string; text: string }
   | { type: "agent.response.delta"; deviceId: string; runId: string; text: string }
   | { type: "agent.response.end"; deviceId: string; runId: string }
   | { type: "agent.response.error"; deviceId: string; runId: string; message: string };
@@ -66,6 +71,11 @@ interface OutboundTurnContext {
 }
 
 const outboundTurnContext = new AsyncLocalStorage<OutboundTurnContext>();
+
+/** A stale active-turn context must not fall through to delayed delivery. */
+export function hasCurrentTurnContext(): boolean {
+  return outboundTurnContext.getStore() !== undefined;
+}
 
 /** Deliver message-tool text only to the exact voice turn that invoked it. */
 export function deliverCurrentTurnText(deviceId: string, text: string): string {
@@ -119,6 +129,12 @@ export class VauxrBridge {
   private uiRequests = new Map<string, { deviceId: string; resolve: (result: unknown) => void;
     reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private generation = 0;
+  private readonly followups = new FollowupGate();
+  private readonly deviceRoster?: VauxrAPIClient;
+  private readonly followupResults = new Map<string, {
+    deviceId: string;
+    settle: (accepted: boolean) => void;
+  }>();
   #socketCredential?: string;
 
   constructor(
@@ -127,7 +143,9 @@ export class VauxrBridge {
     private auth?: VauxrAuth,
   ) {
     // Derive WS URL from HTTP base URL
-    this.wsUrl = endpoints(config).wsUrl;
+    const selected = endpoints(config);
+    this.wsUrl = selected.wsUrl;
+    if (auth) this.deviceRoster = new VauxrAPIClient(selected.origin, () => auth.bearer(), undefined, config.strictTls);
   }
 
   start(): void {
@@ -172,6 +190,8 @@ export class VauxrBridge {
     this.uiRequests.clear();
     this.activeRuns.clear(); this.runIdToTurn.clear();
     this.sentinelBuffer.clear(); this.sentinelMode.clear();
+    this.followups.clear();
+    for (const result of this.followupResults.values()) result.settle(false);
   }
 
   /** Reconcile saved authority with the socket credential. Generation guards prevent
@@ -270,6 +290,19 @@ export class VauxrBridge {
       case "agent.device_state":
         // Device metadata is untrusted; do not mirror payloads into logs.
         break;
+      case "agent.followup.result": {
+        if (typeof frame.idempotencyKey !== "string") break;
+        const pending = this.followupResults.get(frame.idempotencyKey);
+        if (!pending || pending.deviceId !== frame.deviceId) break;
+        if (frame.status === "played" || frame.status === "held" || frame.status === "duplicate") {
+          // "held" acknowledges custody, not speech. No later result can
+          // authorize another send, even if the server cancels the hold.
+          pending.settle(true);
+        } else if (["offline", "rejected", "cancelled", "expired"].some(status => frame.status === status)) {
+          pending.settle(false);
+        }
+        break;
+      }
       case "agent.ready":
         if (frame.agentId !== this.auth?.subject()) { this.stop(); return; }
         this.auth?.connected();
@@ -373,6 +406,7 @@ export class VauxrBridge {
         resource_id: uiContext.resource_id, setting_key: uiContext.setting_key,
         current_value: uiContext.current_value, ...(typeof uiContext.revision === "string" ? { revision: uiContext.revision } : {}) };
     }
+    this.followups.closeSession(sessionKey);
     this.activeRuns.set(deviceId, activeTurn);
 
     // Minimal inbound context. Voice channels don't carry replies, media,
@@ -501,6 +535,12 @@ export class VauxrBridge {
 
   private subscribeAgentEvents(): void {
     this.unsubscribeEvents = this.api.runtime.events.onAgentEvent((event) => {
+      // Lifecycle establishes when the wake closes, not which text was
+      // committed to chat. Never promote assistant snapshots to speech.
+      if (event.stream === "error" ||
+          (event.stream === "lifecycle" && ["end", "error"].includes(String(event.data["phase"])))) {
+        this.followups.close(event.runId);
+      }
       // Only the dispatch that owns this SDK run can register it. Late
       // starts/events from a retired turn cannot latch onto its replacement.
       const active = this.runIdToTurn.get(event.runId);
@@ -638,6 +678,58 @@ export class VauxrBridge {
         requestId, resourceId: update.resource_id,
         newValue: update.new_value.trim() });
     });
+  }
+
+  async openFollowup(ctx: Parameters<FollowupGate["open"]>[0]): Promise<string | undefined> {
+    const { runId, sessionKey } = ctx;
+    const socket = this.ws;
+    if (!runId || !sessionKey || !this.deviceRoster || !this.authenticated ||
+        socket?.readyState !== WebSocket.OPEN) return;
+    const prefix = voiceContext(resolveTargetAgentId(this.api.config), "").SessionKey!;
+    if (!sessionKey.startsWith(prefix)) return;
+    const deviceId = sessionKey.slice(prefix.length);
+    if (!/^dev_[a-f0-9]{64}$/.test(deviceId)) return;
+    if (!this.followups.open(ctx, deviceId)) return;
+
+    // Check the authenticated roster, not timestamps or cached voice activity.
+    // The server still verifies the exact device socket at playback time.
+    let connected = false;
+    try {
+      connected = (await this.deviceRoster.listDevices()).some(device =>
+        device.id === deviceId && device.state !== "offline");
+    } catch { /* Unverifiable routes stay chat-only. */ }
+    if (!connected || this.ws !== socket || !this.authenticated ||
+        socket.readyState !== WebSocket.OPEN || this.activeRuns.has(deviceId)) {
+      this.followups.close(runId);
+      return;
+    }
+    if (this.followups.verify(sessionKey, runId)) return deviceId;
+  }
+
+  async deliverFollowup(sessionKey: string | undefined, deviceId: string, text: string): Promise<string> {
+    const socket = this.ws;
+    if (!sessionKey || !this.authenticated || socket?.readyState !== WebSocket.OPEN ||
+        this.activeRuns.has(deviceId) || this.followupResults.size >= 128) {
+      throw new Error("No active Vauxr voice turn or eligible follow-up for outbound text");
+    }
+    const claim = this.followups.claim(sessionKey, deviceId, text);
+    if (!claim) throw new Error("No active Vauxr voice turn or eligible follow-up for outbound text");
+    const accepted = await new Promise<boolean>(resolve => {
+      const settle = (ok: boolean) => {
+        clearTimeout(timer);
+        this.followupResults.delete(claim.key);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => settle(false), 3_000);
+      this.followupResults.set(claim.key, { deviceId, settle });
+      try {
+        socket.send(JSON.stringify({
+          type: "agent.followup", deviceId, idempotencyKey: claim.key, text: claim.text,
+        } satisfies VauxrOutboundFrame), error => { if (error) settle(false); });
+      } catch { settle(false); }
+    });
+    if (!accepted) throw new Error("Vauxr follow-up not confirmed; preserve the chat reply and do not retry");
+    return claim.key;
   }
 
   /** Outbound message-tool path: require the exact live turn and device. The return

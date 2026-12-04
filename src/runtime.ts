@@ -22,6 +22,12 @@ export class VauxrRuntime {
     this.bridge = new VauxrBridge(api, config, this.auth);
   }
   isOwnedBy(api: OpenClawPluginApi): boolean { return this.api === api; }
+  openFollowup(ctx: Parameters<VauxrBridge["openFollowup"]>[0]): Promise<string | undefined> {
+    return this.bridge.openFollowup(ctx);
+  }
+  deliverFollowup(sessionKey: string | undefined, deviceId: string, text: string): Promise<string> {
+    return this.bridge.deliverFollowup(sessionKey, deviceId, text);
+  }
   start() {
     // OpenClaw's health monitor can invoke startAccount after a bridge-level
     // rejection. The runtime remains alive in that case, while Bridge.stop()

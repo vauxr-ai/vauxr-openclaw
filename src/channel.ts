@@ -1,6 +1,6 @@
 import { createChatChannelPlugin, createChannelPluginBase } from "openclaw/plugin-sdk/core";
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./defaults.js";
-import { deliverCurrentTurnText } from "./bridge.js";
+import { deliverCurrentTurnText, hasCurrentTurnContext } from "./bridge.js";
 import { createTopLevelChannelConfigBase } from "openclaw/plugin-sdk/channel-config-helpers";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 
@@ -68,9 +68,15 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
     },
     attachedResults: {
       channel: "vauxr",
-      sendText: async ({ to, text, signal }) => {
+      sendText: async (ctx) => {
+        const { to, text, signal } = ctx;
         if (signal?.aborted) throw signal.reason ?? new Error("Vauxr outbound send aborted");
-        return { messageId: deliverCurrentTurnText(to, text) };
+        if (hasCurrentTurnContext()) return { messageId: deliverCurrentTurnText(to, text) };
+        const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
+        if (!runtime || ctx.silent) throw new Error("No active Vauxr voice turn for outbound text");
+        // Current hosts project the producer session; older SDK typings omit it.
+        const sessionKey = "sessionKey" in ctx && typeof ctx.sessionKey === "string" ? ctx.sessionKey : undefined;
+        return { messageId: await runtime.deliverFollowup(sessionKey, to, text) };
       },
     },
   },

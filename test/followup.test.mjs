@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { WebSocketServer } from 'ws';
+import { FollowupGate } from '../dist/src/followup.js';
+import { VauxrBridge } from '../dist/src/bridge.js';
+import { vauxrPlugin } from '../dist/src/channel.js';
+
+const DEVICE_A = 'dev_' + 'a'.repeat(64);
+const DEVICE_B = 'dev_' + 'b'.repeat(64);
+const A = 'agent:nova:vauxr:' + DEVICE_A;
+const B = 'agent:nova:vauxr:' + DEVICE_B;
+const wake = (runId, sourceTool = 'sessions_send', sessionKey = A) => ({
+  sessionKey, runId,
+  inputProvenance: { kind: 'inter_session', sourceTool,
+    sourceSessionKey: sourceTool === 'sessions_send' ? 'agent:ada:main' : 'agent:nova:subagent:fixture' },
+});
+
+test('peer and native wakes require separate roster verification and exact session/target', () => {
+  const gate = new FollowupGate();
+  assert.equal(gate.open({ ...wake('wrong-device'), channel: 'vauxr', chatId: DEVICE_B }, DEVICE_A), undefined);
+  for (const [run, tool] of [['peer', 'sessions_send'], ['native', 'subagent_announce']]) {
+    assert.equal(gate.open(wake(run, tool), DEVICE_A), DEVICE_A);
+    assert.equal(gate.claim(A, DEVICE_A, 'not verified yet'), undefined);
+    assert.equal(gate.verify(A, 'wrong-run'), false);
+    assert.equal(gate.verify(A, run), true);
+    assert.equal(gate.claim(B, DEVICE_A, 'text'), undefined);
+    assert.equal(gate.claim(A, DEVICE_B, 'text'), undefined);
+    assert.equal(gate.claim(A, DEVICE_A, '   '), undefined);
+    assert.equal(gate.claim(A, DEVICE_A, 'NO_REPLY'), undefined);
+    assert.equal(gate.claim(A, DEVICE_A, '  Nova summary  ')?.text, 'Nova summary');
+    assert.equal(gate.claim(A, DEVICE_A, 'retry'), undefined);
+    gate.close(run);
+    assert.equal(gate.open(wake(run, tool), DEVICE_A), undefined);
+  }
+});
+
+test('unrelated, overlapping, expired and retired wakes fail closed', () => {
+  let now = 0;
+  const gate = new FollowupGate(() => now);
+  assert.equal(gate.open({ ...wake('manual'), inputProvenance: undefined }, DEVICE_A), undefined);
+  assert.equal(gate.open({ ...wake('exec'), inputProvenance: { kind: 'internal_system', sourceTool: 'exec' } }, DEVICE_A), undefined);
+  assert.equal(gate.open(wake('first'), DEVICE_A), DEVICE_A);
+  gate.close('unrelated');
+  assert.equal(gate.verify(A, 'first'), true);
+  assert.equal(gate.open(wake('overlap'), DEVICE_A), undefined);
+  assert.equal(gate.claim(A, DEVICE_A, 'text'), undefined);
+  assert.equal(gate.open(wake('overlap'), DEVICE_A), undefined);
+  assert.equal(gate.open(wake('expires'), DEVICE_A), DEVICE_A);
+  now += 90_000;
+  assert.equal(gate.verify(A, 'expires'), false);
+  assert.equal(gate.claim(A, DEVICE_A, 'late'), undefined);
+  assert.equal(gate.open(wake('expires'), DEVICE_A), undefined);
+  assert.equal(gate.open(wake('fresh'), DEVICE_A), DEVICE_A);
+  gate.clear();
+  assert.equal(gate.claim(A, DEVICE_A, 'retired'), undefined);
+  assert.equal(gate.open(wake('fresh'), DEVICE_A), undefined);
+  now += 30 * 60_000;
+  assert.equal(gate.open(wake('far-later'), DEVICE_A), DEVICE_A);
+});
+
+function fixture(t, url) {
+  const frames = [];
+  let emit;
+  const api = {
+    config: { agents: { list: [{ id: 'nova' }] } },
+    logger: { info() {}, warn() {} },
+    runtime: { events: { onAgentEvent(fn) { emit = fn; return () => {}; } },
+      channel: {
+        session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+        inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
+        reply: {
+          createReplyDispatcherWithTyping: () => ({ dispatcher: {} }),
+          async dispatchReplyFromConfig({ ctx, replyOptions }) {
+            replyOptions.onAgentRunStart('voice-' + ctx.SenderId);
+          },
+        },
+      },
+    },
+  };
+  const auth = { bearer: async () => 'fixture-credential', subject: () => 'fixture-agent',
+    connected() {}, disconnected() {}, status: () => ({ state: 'connected' }) };
+  const bridge = new VauxrBridge(api, { url: url ?? 'http://localhost:1' }, auth);
+  if (!url) {
+    bridge.deviceRoster.listDevices = async () => [{ id: DEVICE_A, state: "idle" }, { id: DEVICE_B, state: "offline" }];
+    bridge.authenticated = true;
+    bridge.ws = { readyState: 1, send(raw, callback) { frames.push({ wire: JSON.parse(raw), callback }); } };
+    bridge.subscribeAgentEvents();
+  }
+  globalThis.__vauxrRuntime = bridge;
+  t.after(() => { delete globalThis.__vauxrRuntime; });
+  const outbound = (overrides = {}) => vauxrPlugin.outbound.sendText({
+    cfg: api.config, to: DEVICE_A, sessionKey: A, text: 'Nova summary', ...overrides,
+  });
+  const result = (wire, status, overrides = {}) => bridge.handleFrame({
+    type: 'agent.followup.result', deviceId: wire.deviceId,
+    idempotencyKey: wire.idempotencyKey, status, ...overrides,
+  });
+  return { bridge, frames, emit, outbound, result };
+}
+
+test('A then B: only an eligible explicit send to A reaches the socket, once', async t => {
+  const { bridge, frames, emit, outbound, result } = fixture(t);
+  await bridge.dispatchTranscript(DEVICE_A, 'request A');
+  await bridge.dispatchTranscript(DEVICE_B, 'request B');
+  assert.equal(await bridge.openFollowup(wake('peer')), DEVICE_A);
+  emit({ runId: 'peer', stream: 'assistant', data: { text: 'not proof of finality' } });
+  emit({ runId: 'peer', stream: 'assistant', data: { delta: 'raw delta' } });
+  emit({ runId: 'peer', stream: 'item', data: { phase: 'end', kind: 'preamble', progressText: 'worker chatter' } });
+  emit({ runId: 'peer', stream: 'tool', data: { result: 'private tool result' } });
+  await assert.rejects(outbound({ to: DEVICE_B }), /eligible follow-up/);
+  await assert.rejects(outbound({ sessionKey: B }), /eligible follow-up/);
+  await assert.rejects(outbound({ sessionKey: undefined }), /eligible follow-up/);
+  await assert.rejects(outbound({ silent: true }), /No active/);
+  assert.equal(frames.length, 0);
+  const live = outbound();
+  const { wire } = frames[0];
+  assert.deepEqual(wire, { type: 'agent.followup', deviceId: DEVICE_A, idempotencyKey: wire.idempotencyKey, text: 'Nova summary' });
+  await assert.rejects(outbound(), /eligible follow-up/);
+  result(wire, 'played', { deviceId: DEVICE_B });
+  result(wire, 'played', { idempotencyKey: 'wrong-key' });
+  result(wire, 'held');
+  assert.deepEqual(await live, { channel: 'vauxr', messageId: wire.idempotencyKey });
+  result(wire, 'cancelled');
+  emit({ runId: 'peer', stream: 'lifecycle', data: { phase: 'end', executionSettled: true,
+    terminalReply: { disposition: 'visible', text: 'not a history receipt' } } });
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.equal(frames.length, 1);
+});
+
+test('native wake: errors, offline and ambiguous writes never fall through or retry', async t => {
+  const { bridge, frames, emit, outbound, result } = fixture(t);
+  await bridge.dispatchTranscript(DEVICE_A, 'native delegation');
+  assert.equal(await bridge.openFollowup(wake('terminal-native', 'subagent_announce')), DEVICE_A);
+  emit({ runId: 'terminal-native', stream: 'lifecycle', data: { phase: 'error' } });
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.equal(frames.length, 0);
+  assert.equal(await bridge.openFollowup(wake('offline-native', 'subagent_announce')), DEVICE_A);
+  const offline = outbound();
+  result(frames[0].wire, 'offline');
+  await assert.rejects(offline, /not confirmed/);
+  await assert.rejects(outbound(), /eligible follow-up/);
+  emit({ runId: 'offline-native', stream: 'lifecycle', data: { phase: 'end' } });
+  assert.equal(await bridge.openFollowup(wake('uncertain-native', 'subagent_announce')), DEVICE_A);
+  const uncertain = outbound();
+  frames[1].callback(new Error('socket error after possible send'));
+  await assert.rejects(uncertain, /not confirmed/);
+  result(frames[1].wire, 'played');
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.equal(frames.length, 2);
+});
+
+test('native wake does not require voice ingress on an authenticated /agent WebSocket', { timeout: 3000 }, async t => {
+  const rosterCalls = [];
+  const http = createServer((req, res) => {
+    rosterCalls.push([req.method, req.url, req.headers.authorization]);
+    if (req.headers.authorization !== 'Bearer fixture-credential') {
+      res.writeHead(401).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify([
+      { id: DEVICE_A, state: 'idle', lastSeen: '2000-01-01T00:00:00Z', name: 'A' },
+      { id: DEVICE_B, state: 'offline', lastSeen: '2000-01-01T00:00:00Z', name: 'B' },
+    ]));
+  });
+  const server = new WebSocketServer({ server: http });
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  const { bridge, outbound } = fixture(t, 'http://127.0.0.1:' + http.address().port);
+  t.after(async () => {
+    bridge.stop();
+    for (const socket of server.clients) socket.terminate();
+    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => http.close(resolve));
+  });
+  const client = once(server, 'connection');
+  bridge.start();
+  const [peer, request] = await client;
+  assert.equal(request.url, '/agent');
+  const [auth] = await once(peer, 'message');
+  assert.deepEqual(JSON.parse(auth), { type: 'agent.auth', token: 'fixture-credential' });
+  peer.send(JSON.stringify({ type: 'agent.transcript', deviceId: DEVICE_B, text: 'unauthenticated' }));
+  peer.send(JSON.stringify({ type: 'agent.ready', agentId: 'fixture-agent' }));
+  // Wait until the plugin admits the socket; do not send any authenticated transcript.
+  while (!bridge.authenticated) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await bridge.openFollowup(wake('wrong-agent', 'subagent_announce', A.replace(':nova:', ':other:'))), undefined);
+  assert.equal(await bridge.openFollowup(wake('bare', 'subagent_announce', 'vauxr:' + DEVICE_A)), undefined);
+  assert.equal(await bridge.openFollowup(wake('offline', 'subagent_announce', B)), undefined);
+  assert.equal(await bridge.openFollowup(wake('native', 'subagent_announce')), DEVICE_A);
+  assert.deepEqual(rosterCalls, Array(2).fill(['GET', '/api/devices', 'Bearer fixture-credential']));
+  const frame = once(peer, 'message');
+  const reply = outbound();
+  const [raw] = await frame;
+  const sent = JSON.parse(raw);
+  assert.deepEqual(sent, {
+    type: 'agent.followup', deviceId: DEVICE_A, text: 'Nova summary', idempotencyKey: sent.idempotencyKey,
+  });
+  peer.send(JSON.stringify({ type: 'agent.followup.result', deviceId: sent.deviceId,
+    idempotencyKey: sent.idempotencyKey, status: 'played' }));
+  assert.equal((await reply).messageId, sent.idempotencyKey);
+});
+
+test('an ended wake cannot claim while its authenticated roster reply is in flight', async t => {
+  const { bridge, emit, outbound, frames } = fixture(t);
+  let respond;
+  bridge.deviceRoster.listDevices = () => new Promise(resolve => { respond = resolve; });
+  const pending = bridge.openFollowup(wake('finishing'));
+  await assert.rejects(outbound(), /eligible follow-up/);
+  emit({ runId: 'finishing', stream: 'lifecycle', data: { phase: 'end' } });
+  respond([{ id: DEVICE_A, state: 'idle' }]);
+  assert.equal(await pending, undefined);
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.deepEqual(frames, []);
+});

@@ -83,7 +83,17 @@ const entry = defineChannelPluginEntry({
     // form (`vauxr:<deviceId>`) used by the old subagent.run path and the
     // fully-prefixed form (`agent:<agentId>:vauxr:<deviceId>`) used by the
     // current channel.turn.run path. Either form means it's a vauxr turn.
-    api.on("before_prompt_build", (_event, ctx) => {
+    api.on("before_prompt_build", async (_event, ctx) => {
+      const deviceId = await runtime.openFollowup(ctx);
+      if (deviceId) {
+        return {
+          appendSystemContext: "This wake can send one spoken follow-up to the Vauxr device for this conversation. " +
+            "If a user-facing update is warranted, compose it yourself and use message send with channel " +
+            `vauxr and target ${JSON.stringify(deviceId)}. Never relay raw worker output. ` +
+            "Keep the update available in this conversation; if voice delivery is unavailable, reply in chat " +
+            "and do not retry or choose another device.",
+        };
+      }
       if (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey)) {
         return {
           appendSystemContext: config.voiceSystemPrompt ?? DEFAULT_VOICE_SYSTEM_PROMPT,
