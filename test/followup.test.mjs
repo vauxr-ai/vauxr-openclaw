@@ -214,3 +214,27 @@ test('an ended wake cannot claim while its authenticated roster reply is in flig
   await assert.rejects(outbound(), /eligible follow-up/);
   assert.deepEqual(frames, []);
 });
+
+test('idle native follow-up accepts delayed playback confirmation past the old deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { bridge, outbound, frames, result } = fixture(t);
+  assert.equal(await bridge.openFollowup(wake('cold-native', 'subagent_announce')), DEVICE_A);
+  const pending = outbound();
+  t.mock.timers.tick(5_000);
+  result(frames[0].wire, 'played');
+  assert.equal((await pending).messageId, frames[0].wire.idempotencyKey);
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.equal(frames.length, 1);
+});
+
+test('confirmation expiry is bounded and cannot retry or turn a late ACK into success', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { bridge, outbound, frames, result } = fixture(t);
+  assert.equal(await bridge.openFollowup(wake('silent-native', 'subagent_announce')), DEVICE_A);
+  const pending = assert.rejects(outbound(), /not confirmed/);
+  t.mock.timers.tick(20_000);
+  await pending;
+  result(frames[0].wire, 'played');
+  await assert.rejects(outbound(), /eligible follow-up/);
+  assert.equal(frames.length, 1);
+});

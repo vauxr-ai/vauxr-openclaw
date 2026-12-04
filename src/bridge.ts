@@ -98,6 +98,10 @@ export function currentContextAction(action: Record<string, unknown>): Promise<u
 
 const INITIAL_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 30000;
+// Busy devices acknowledge custody with "held". An idle native device may
+// spend up to 15s bootstrapping before audio starts, and replies only after
+// playback. Bound the tool wait rather than waiting out the server's full TTS budget.
+const FOLLOWUP_CONFIRMATION_MS = 20_000;
 
 /** Owns authenticated socket output, not SDK task cancellation or device playback.
  * A bridge survives socket reconnect; realtime deduplication survives with it.
@@ -725,7 +729,7 @@ export class VauxrBridge {
         this.followupResults.delete(claim.key);
         resolve(ok);
       };
-      const timer = setTimeout(() => settle(false), 3_000);
+      const timer = setTimeout(() => settle(false), FOLLOWUP_CONFIRMATION_MS);
       this.followupResults.set(claim.key, { deviceId, settle });
       try {
         socket.send(JSON.stringify({
