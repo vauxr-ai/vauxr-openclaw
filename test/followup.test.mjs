@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { FollowupGate } from '../dist/src/followup.js';
-import { VauxrBridge } from '../dist/src/bridge.js';
+import { currentTurnContextState, VauxrBridge } from '../dist/src/bridge.js';
 import { vauxrPlugin } from '../dist/src/channel.js';
 
 const DEVICE_A = 'dev_' + 'a'.repeat(64);
@@ -255,4 +255,46 @@ test('yielded settle accepts only canonical context matching its exact device an
   await reply;
   await assert.rejects(outbound(), /eligible follow-up/);
   assert.equal(frames.length, 1);
+});
+
+test('inherited ALS uses the active turn exclusively, then admits only a verified settle wake after retirement', async t => {
+  const { bridge, frames, outbound, result, emit } = fixture(t);
+  const stale = /Vauxr voice turn is no longer available/;
+  let release;
+  const retired = new Promise(resolve => { release = resolve; });
+  let detached;
+  bridge.deviceRoster.listDevices = async () => [DEVICE_A, DEVICE_B].map(id => ({ id, state: 'idle' }));
+  bridge.api.runtime.channel.reply.dispatchReplyFromConfig = async () => {
+    assert.equal(currentTurnContextState(), 'active');
+    assert.equal(await bridge.openFollowup(wake('other-device', 'subagent_settle', B)), DEVICE_B);
+    await assert.rejects(outbound({ to: DEVICE_B, sessionKey: B }), stale);
+    assert.deepEqual(frames, []);
+    await outbound();
+    assert.equal(frames[0].wire.type, 'agent.response.delta');
+    detached = retired.then(async () => {
+      assert.equal(currentTurnContextState(), 'retired');
+      await assert.rejects(outbound(), stale);
+      assert.equal(frames.length, 1);
+      assert.equal(await bridge.openFollowup(wake('retired-settle', 'subagent_settle')), DEVICE_A);
+      const reply = outbound();
+      assert.equal(frames[1].wire.type, 'agent.followup');
+      result(frames[1].wire, 'played');
+      assert.equal((await reply).messageId, frames[1].wire.idempotencyKey);
+      await assert.rejects(outbound(), stale);
+      assert.equal(frames.length, 2);
+
+      emit({ runId: 'retired-settle', stream: 'lifecycle', data: { phase: 'end' } });
+      assert.equal(await bridge.openFollowup(wake('retired-ambiguous', 'subagent_settle')), DEVICE_A);
+      const ambiguous = outbound();
+      frames[2].callback(new Error('possible write'));
+      await assert.rejects(ambiguous, /Vauxr follow-up not confirmed/);
+      await assert.rejects(outbound(), stale);
+      assert.equal(frames.length, 3);
+    });
+  };
+  await bridge.dispatchTranscript(DEVICE_A, 'voice turn');
+  assert.ok(detached, 'the active assertions completed before dispatch retired');
+  assert.equal(currentTurnContextState(), 'absent');
+  release();
+  await detached;
 });

@@ -72,9 +72,16 @@ interface OutboundTurnContext {
 
 const outboundTurnContext = new AsyncLocalStorage<OutboundTurnContext>();
 
-/** A stale active-turn context must not fall through to delayed delivery. */
-export function hasCurrentTurnContext(): boolean {
-  return outboundTurnContext.getStore() !== undefined;
+export function currentTurnContextState(): "absent" | "active" | "retired" {
+  const context = outboundTurnContext.getStore();
+  if (!context) return "absent";
+  return context.bridge.ownsTurn(context.turn) ? "active" : "retired";
+}
+
+export class FollowupNotEligibleError extends Error {
+  constructor() {
+    super("No active Vauxr voice turn or eligible follow-up for outbound text");
+  }
 }
 
 /** Deliver message-tool text only to the exact voice turn that invoked it. */
@@ -717,10 +724,10 @@ export class VauxrBridge {
     const socket = this.ws;
     if (!sessionKey || !this.authenticated || socket?.readyState !== WebSocket.OPEN ||
         this.activeRuns.has(deviceId) || this.followupResults.size >= 128) {
-      throw new Error("No active Vauxr voice turn or eligible follow-up for outbound text");
+      throw new FollowupNotEligibleError();
     }
     const claim = this.followups.claim(sessionKey, deviceId, text);
-    if (!claim) throw new Error("No active Vauxr voice turn or eligible follow-up for outbound text");
+    if (!claim) throw new FollowupNotEligibleError();
     const accepted = await new Promise<boolean>(resolve => {
       const settle = (ok: boolean) => {
         clearTimeout(timer);
@@ -739,12 +746,16 @@ export class VauxrBridge {
     return claim.key;
   }
 
+  ownsTurn(turn: ActiveVauxrTurn): boolean {
+    return this.activeRuns.get(turn.deviceId) === turn;
+  }
+
   /** Outbound message-tool path: require the exact live turn and device. The return
    * value is a local sequence ID, not a server/device delivery receipt. Consult
    * collection cannot send a second independent spoken reply through this path. */
   deliverTurnText(turn: ActiveVauxrTurn, deviceId: string, text: string): string {
     if (!text || turn.collect || turn.deviceId !== deviceId
-        || this.activeRuns.get(deviceId) !== turn
+        || !this.ownsTurn(turn)
         || !this.authenticated || this.ws?.readyState !== WebSocket.OPEN) {
       throw new Error("Vauxr voice turn is no longer available for outbound text");
     }
