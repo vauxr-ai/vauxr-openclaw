@@ -79,7 +79,7 @@ detached speech in that session until they finish. The host identifies the
 sending session, not the run, so a delayed send can still consume a later
 verified window in the same session.
 
-![From trusted wake through exact-device verification to a one-time follow-up](vxr-11-followup-flow.svg)
+![From trusted wake through exact-device verification to a one-time follow-up](voice-followup-flow.svg)
 
 ## Output retirement is not cancellation
 
