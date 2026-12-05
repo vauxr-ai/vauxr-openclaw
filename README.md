@@ -73,7 +73,7 @@ OTA is update initiation only, using the supplied firmware URL or `otaPublicBase
 
 `set_volume` requires a number from 0 to 100; `set_barge_in` requires `enabled: true` or `false`. Firmware URLs must be reachable by the device. `voiceSystemPrompt` preserves a custom voice prompt. `alsoAllow` and `targetAgent` preserve the existing per-sender OpenClaw tool policy; grant extra OpenClaw tools deliberately. Auth does not change the server's speech provider, device settings, agent selection or existing voice routing preferences.
 
-For delayed replies from another session, see
+For spoken updates from another session or a subagent, see
 [how detached voice follow-ups are routed](docs/explanation.md#a-detached-wake-can-speak-once).
 An authenticated connection and a valid device target do not by themselves
 authorize speech.

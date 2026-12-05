@@ -87,6 +87,20 @@ authenticated roster without requiring a prior voice turn, and refuses
 detached delivery while that device has an active turn. The server still checks
 the playback route.
 
+For an eligible wake, the plugin keeps the configured `voiceSystemPrompt`
+(or the shared default) and appends guidance to use the exact device ID:
+
+```text
+message(action="send", channel="vauxr", target="<exact device ID>", message="...")
+```
+
+By default, send one concise user-facing reply in the assistant's own words.
+Relevant updates or reminders from peer sessions (`sessions_send`) or
+subagents can be summarized, but this guidance does not authorize unverified
+actions or raw worker relays. Preserve the reply in the receiving conversation.
+If voice is unavailable, reply in chat; do not retry or choose another device.
+Stay silent only when there is nothing to communicate.
+
 The plugin claims the window before sending one `agent.followup` frame
 (`deviceId`, `idempotencyKey`, `text`, up to 4096 characters). Only a matching
 `agent.followup.result` with the same device and idempotency key can confirm the send, with a wait

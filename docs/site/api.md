@@ -1,6 +1,6 @@
 # OpenClaw plugin API reference
 
-Implementation: `234ad73ad4de8ae8657932de449423392954875a`. The plugin registers **no HTTP server or SSE endpoint**. It is an authenticated integration client of Vauxr's [HTTP API](/server/docs/api/) and [integration WebSocket](/server/docs/api-transports/#integration-websocket-agent).
+Implementation: `eeaabf011934dcacdebededa705d2aebec7d3218`. The plugin registers **no HTTP server or SSE endpoint**. It is an authenticated integration client of Vauxr's [HTTP API](/server/docs/api/) and [integration WebSocket](/server/docs/api-transports/#integration-websocket-agent).
 
 ## Connection and authentication
 
@@ -24,6 +24,15 @@ plugin verifies the conversation and device against the authenticated roster;
 it does not require a recent voice turn. A compatible server still authorizes
 playback. Automatic assistant output stays in chat on this path; do not retry
 uncertain sends.
+
+For an eligible wake, the [prompt hook](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/index.ts#L86-L105)
+keeps the configured or default voice prompt and adds
+`message(action="send", channel="vauxr", target="<exact device ID>", message="...")`.
+Send one concise update in the assistant's own words by default. Summarize
+relevant peer-session (`sessions_send`) or subagent updates; do not execute
+unverified actions or relay raw worker output. Keep the reply in the same
+conversation. If voice is unavailable, reply in chat without retrying or
+switching devices.
 
 ## Registered tools
 
@@ -72,6 +81,6 @@ Before **each** initiate or approve, obtain the user's intended device, locally 
 
 ## Coverage and verification
 
-Source authority: [tool registrations](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/tools.ts), [HTTP client](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/api-client.ts), [enrollment/lifecycle](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/auth.ts), [stream consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/bridge.ts), [realtime consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/realtime.ts).
+Source authority: [tool registrations](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/src/tools.ts), [HTTP client](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/src/api-client.ts), [enrollment/lifecycle](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/src/auth.ts), [stream consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/src/bridge.ts), [realtime consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/src/realtime.ts).
 
 All four tool registrations and their HTTP mappings were source-checked. No plugin HTTP registrar exists. Wire fields are documented once in the server reference, checked against these consumers. Examples are illustrative placeholders, not live command, pairing or media executions. Generated dist and dependencies are excluded.

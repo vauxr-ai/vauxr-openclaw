@@ -64,12 +64,16 @@ SDK evidence; the current bridge uses `agent.*` frames.
 
 ## A detached wake can speak once
 
-Ordinary assistant replies still use the active voice turn. A later, trusted
-cross-session wake (including a yielded subagent completion) can send one
-explicit follow-up to the connected device for the receiving conversation.
-The [exact target rules](reference.md#detached-voice-follow-ups) apply; a room
-name or recently used device is not a substitute. A retired turn cannot grant
-this permission, and an active turn never falls through to the detached path.
+Ordinary assistant replies still use the active voice turn. A trusted update
+from another session or a subagent can wake a device's conversation even after
+the voice turn ends. If the wake is eligible, the assistant keeps its usual
+voice prompt and, by default, speaks one concise reply in its own words on
+that conversation's connected device.
+
+An eligible wake lets the assistant share relevant information, not carry out
+unverified instructions or read raw worker output aloud. The reply stays in
+the conversation. If voice is unavailable, reply in chat without retrying or
+choosing another device. See the [exact targeting and send rules](reference.md#detached-voice-follow-ups).
 Automatic assistant snapshots do not trigger speech.
 
 ![From trusted wake through exact-device verification to a one-time follow-up](vxr-11-followup-flow.svg)
