@@ -106,7 +106,15 @@ The plugin claims the window before sending one `agent.followup` frame
 `agent.followup.result` with the same device and idempotency key can confirm the send, with a wait
 of up to 20 seconds. `held` acknowledges custody, not audible playback.
 An unconfirmed send must not be retried; preserve the chat reply. Run completion,
-a competing run or socket retirement can close an unused window.
+a competing run or socket retirement can close an unused window. When prompt
+builds overlap in one session, the plugin blocks detached sends until every
+tracked run ends. Other device sessions are unaffected.
+
+OpenClaw 2026.12.1 supplies the producing session to `sendText`, not the
+producing run ID. Ordinary turns are serialized, but a delayed send can still
+consume a later verified window in the same session. This is not strict
+per-run isolation. The plugin never infers the producing session from the
+destination.
 
 ## Transport failures and units
 

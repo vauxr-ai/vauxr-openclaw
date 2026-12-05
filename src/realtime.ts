@@ -2,7 +2,7 @@ import { voiceContext } from "./voice_context.js";
 import { randomUUID } from "node:crypto";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 import { getSessionEntry, upsertSessionEntry, resolveStorePath, recordSessionMetaFromInbound } from "openclaw/plugin-sdk/session-store-runtime";
-// OpenClaw 2026.9.3 exports these runtime modules without declaration files.
+// The pinned OpenClaw SDK exports these runtime modules without declaration files.
 // @ts-expect-error verified runtime export in pinned SDK
 import { resolveRealtimeBootstrapContextInstructions } from "openclaw/plugin-sdk/realtime-bootstrap-context";
 // @ts-expect-error verified runtime export in pinned SDK

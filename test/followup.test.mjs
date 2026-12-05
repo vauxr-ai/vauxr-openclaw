@@ -36,29 +36,59 @@ test('peer and native wakes require separate roster verification and exact sessi
   }
 });
 
-test('unrelated, overlapping, expired and retired wakes fail closed', () => {
+test('unrelated, expired and retired wakes fail closed', () => {
   let now = 0;
   const gate = new FollowupGate(() => now);
   assert.equal(gate.open({ ...wake('manual'), inputProvenance: undefined }, DEVICE_A), undefined);
+  assert.equal(gate.open({ ...wake('missing'), runId: undefined }, DEVICE_A), undefined);
   assert.equal(gate.open({ ...wake('exec'), inputProvenance: { kind: 'internal_system', sourceTool: 'exec' } }, DEVICE_A), undefined);
-  assert.equal(gate.open(wake('first'), DEVICE_A), DEVICE_A);
-  gate.close('unrelated');
-  assert.equal(gate.verify(A, 'first'), true);
-  assert.equal(gate.open(wake('overlap'), DEVICE_A), undefined);
-  assert.equal(gate.claim(A, DEVICE_A, 'text'), undefined);
-  assert.equal(gate.open(wake('overlap'), DEVICE_A), undefined);
   assert.equal(gate.open(wake('expires'), DEVICE_A), DEVICE_A);
   now += 90_000;
   assert.equal(gate.verify(A, 'expires'), false);
   assert.equal(gate.claim(A, DEVICE_A, 'late'), undefined);
   assert.equal(gate.open(wake('expires'), DEVICE_A), undefined);
+  gate.close('expires');
   assert.equal(gate.open(wake('fresh'), DEVICE_A), DEVICE_A);
   gate.clear();
   assert.equal(gate.claim(A, DEVICE_A, 'retired'), undefined);
   assert.equal(gate.open(wake('fresh'), DEVICE_A), undefined);
+  gate.close('fresh');
   now += 30 * 60_000;
   assert.equal(gate.open(wake('far-later'), DEVICE_A), DEVICE_A);
 });
+
+for (const endOrder of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+  test(`overlapping wakes stay closed through end order ${endOrder}`, () => {
+    let now = 0;
+    const gate = new FollowupGate(() => now);
+    assert.equal(gate.open(wake('a'), DEVICE_A), DEVICE_A);
+    gate.close('unrelated');
+    assert.equal(gate.verify(A, 'a'), true);
+    assert.equal(gate.open(wake('b'), DEVICE_A), undefined);
+    assert.equal(gate.open(wake('c'), DEVICE_A), undefined);
+    assert.equal(gate.open(wake('independent', 'sessions_send', B), DEVICE_B), DEVICE_B);
+    assert.equal(gate.verify(B, 'independent'), true);
+    assert.equal(gate.claim(B, DEVICE_B, 'independent')?.text, 'independent');
+    // Expiring both the window and replay TTL must not end an active run.
+    now += 16 * 60_000;
+    for (const [i, run] of [...endOrder].entries()) {
+      for (const id of 'abc') {
+        assert.equal(gate.open(wake(id), DEVICE_A), undefined);
+        assert.equal(gate.verify(A, id), false);
+      }
+      assert.equal(gate.claim(A, DEVICE_A, 'blocked'), undefined);
+      gate.close(run);
+      if (i < 2) {
+        const probe = `mid-overlap-${i}`;
+        assert.equal(gate.open(wake(probe), DEVICE_A), undefined);
+        gate.close(probe);
+      }
+    }
+    assert.equal(gate.open(wake('next'), DEVICE_A), DEVICE_A);
+    assert.equal(gate.verify(A, 'next'), true);
+    assert.equal(gate.claim(A, DEVICE_A, 'recovered')?.text, 'recovered');
+  });
+}
 
 function fixture(t, url) {
   const frames = [];
@@ -297,4 +327,51 @@ test('inherited ALS uses the active turn exclusively, then admits only a verifie
   assert.equal(currentTurnContextState(), 'absent');
   release();
   await detached;
+});
+
+test('pinned OpenClaw outbound adapter passes the producer session but no producing run', { timeout: 5000 }, async t => {
+  // Test-only entrypoints from the exact development dependency, not plugin APIs.
+  const dist = new URL('../node_modules/openclaw/dist/', import.meta.url);
+  const { o: createChannelHandler } = await import(new URL('deliver-prepare-DqngnfZd.mjs', dist));
+  const { t: createRegistry } = await import(new URL('registry-empty-BemZ6KCg.mjs', dist));
+  const { C: setRegistry, l: getRegistry } = await import(new URL('runtime-Bp-aPyRe.mjs', dist));
+  const { bridge, frames, result, emit } = fixture(t);
+  const registry = createRegistry();
+  const contexts = [];
+  registry.channels.push({ pluginId: 'vauxr', plugin: { ...vauxrPlugin, outbound: {
+    ...vauxrPlugin.outbound,
+    sendText(ctx) { contexts.push(ctx); return vauxrPlugin.outbound.sendText(ctx); },
+  } } });
+  const previous = getRegistry();
+  setRegistry(registry);
+  t.after(() => setRegistry(previous));
+  const send = async (sessionKey, text = 'Nova summary') => {
+    const handler = await createChannelHandler({
+      cfg: bridge.api.config, channel: 'vauxr', to: DEVICE_A, sessionKey, runId: 'not-projected',
+    });
+    return handler.sendText(text);
+  };
+  assert.equal(await bridge.openFollowup(wake('host-path')), DEVICE_A);
+  await assert.rejects(send(undefined), /eligible follow-up/);
+  await assert.rejects(send(B), /eligible follow-up/);
+  assert.deepEqual(frames, []);
+  const play = async (pending, index) => {
+    // Propagate adapter failures rather than spinning until the test timeout.
+    await Promise.race([pending, (async () => {
+      while (!frames[index] && !t.signal.aborted) await new Promise(resolve => setImmediate(resolve));
+    })()]);
+    result(frames[index].wire, 'played');
+    assert.equal((await pending).messageId, frames[index].wire.idempotencyKey);
+  };
+  await play(send(A), 0);
+  assert.deepEqual(contexts.map(ctx => [ctx.to, ctx.sessionKey, ctx.runId]), [
+    [DEVICE_A, undefined, undefined], [DEVICE_A, B, undefined], [DEVICE_A, A, undefined],
+  ]);
+  // Document the residual behavior at the real adapter boundary, not a
+  // stronger guarantee than the missing producing-run field can support.
+  emit({ runId: 'host-path', stream: 'lifecycle', data: { phase: 'end' } });
+  assert.equal(await bridge.openFollowup(wake('next-host-path')), DEVICE_A);
+  await play(send(A, 'delayed from previous run'), 1);
+  assert.equal(frames[1].wire.text, 'delayed from previous run');
+  await assert.rejects(send(A, 'current run'), /eligible follow-up/);
 });

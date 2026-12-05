@@ -16,7 +16,7 @@ An OpenClaw channel plugin that connects paired Vauxr voice devices to the agent
 
 ## Compatibility and setup
 
-Requires **OpenClaw 2026.9.4 or later** with the public secret-file SDK and a POSIX filesystem supporting private permissions and file/directory fsync. The versioned server contracts are tested against Vauxr commit `4155222a24316478675e54764cd7fed73fa04145` (integration, enrollment and lifecycle v1). This is an auth migration requiring compatible server and firmware releases; older shared channel tokens are not supported.
+Requires **OpenClaw 2026.12.1 or later** with the public secret-file SDK and a POSIX filesystem supporting private permissions and file/directory fsync. The versioned server contracts are tested against Vauxr commit `4155222a24316478675e54764cd7fed73fa04145` (integration, enrollment and lifecycle v1). This is an auth migration requiring compatible server and firmware releases; older shared channel tokens are not supported.
 
 Install the plugin from a reviewed release or local build:
 

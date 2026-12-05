@@ -420,7 +420,7 @@ export class VauxrBridge {
         resource_id: uiContext.resource_id, setting_key: uiContext.setting_key,
         current_value: uiContext.current_value, ...(typeof uiContext.revision === "string" ? { revision: uiContext.revision } : {}) };
     }
-    this.followups.closeSession(sessionKey);
+    this.followups.revoke(sessionKey);
     this.activeRuns.set(deviceId, activeTurn);
 
     // Minimal inbound context. Voice channels don't carry replies, media,
@@ -749,15 +749,13 @@ export class VauxrBridge {
 
   async openFollowup(ctx: Parameters<FollowupGate["open"]>[0]): Promise<string | undefined> {
     const { runId, sessionKey } = ctx;
-    const socket = this.ws;
-    if (!runId || !sessionKey || !this.deviceRoster || !this.authenticated ||
-        socket?.readyState !== WebSocket.OPEN) return;
+    if (!runId || !sessionKey) return;
     const deviceId = deviceIdFromVoiceSession(resolveTargetAgentId(this.api.config), sessionKey);
     if (!deviceId) return;
     if (!this.followups.open(ctx, deviceId)) return;
 
     if (!await this.isConnectedDevice(deviceId) || this.activeRuns.has(deviceId)) {
-      this.followups.close(runId);
+      this.followups.revoke(sessionKey, runId);
       return;
     }
     if (this.followups.verify(sessionKey, runId)) return deviceId;

@@ -74,7 +74,10 @@ An eligible wake lets the assistant share relevant information, not carry out
 unverified instructions or read raw worker output aloud. The reply stays in
 the conversation. If voice is unavailable, reply in chat without retrying or
 choosing another device. See the [exact targeting and send rules](reference.md#detached-voice-follow-ups).
-Automatic assistant snapshots do not trigger speech.
+Automatic assistant snapshots do not trigger speech. Overlapping runs block
+detached speech in that session until they finish. The host identifies the
+sending session, not the run, so a delayed send can still consume a later
+verified window in the same session.
 
 ![From trusted wake through exact-device verification to a one-time follow-up](vxr-11-followup-flow.svg)
 

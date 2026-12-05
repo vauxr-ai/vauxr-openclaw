@@ -23,7 +23,11 @@ or its canonical `agent:<agentId>:vauxr:<deviceId>` address, not a name. The
 plugin verifies the conversation and device against the authenticated roster;
 it does not require a recent voice turn. A compatible server still authorizes
 playback. Automatic assistant output stays in chat on this path; do not retry
-uncertain sends.
+uncertain sends. If runs overlap in the same session, detached sends stay
+blocked until all tracked runs end. Ordinary turns are serialized, but
+OpenClaw 2026.12.1 supplies the producer session, not the run ID, to the
+send adapter. A delayed send can still consume a later verified window in
+that same session.
 
 For an eligible wake, the [prompt hook](https://github.com/vauxr-ai/vauxr-openclaw/blob/eeaabf011934dcacdebededa705d2aebec7d3218/index.ts#L86-L105)
 keeps the configured or default voice prompt and adds

@@ -7,10 +7,10 @@ import { resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { runChannelInboundEvent } from 'openclaw/plugin-sdk/channel-inbound';
 import { recordInboundSession } from 'openclaw/plugin-sdk/conversation-runtime';
-import { resolveStorePath, upsertSessionEntry, getSessionEntry, loadSessionStore, sessionDeliveryOrigin } from 'openclaw/plugin-sdk/session-store-runtime';
-// Test-only probe of the pinned 2026.9.4 gateway's actual sidebar projection.
+import { resolveStorePath, upsertSessionEntry, getSessionEntry, listSessionEntriesAsync, sessionDeliveryOrigin } from 'openclaw/plugin-sdk/session-store-runtime';
+// Test-only probe of the pinned 2026.12.1 gateway's actual sidebar projection.
 // Production uses only the public MsgContext / inbound / session SDK contracts.
-import { l as resolveGatewaySessionDisplayName } from '../node_modules/openclaw/dist/session-utils-list-RGkE30m3.mjs';
+import { K as resolveGatewaySessionDisplayName } from '../node_modules/openclaw/dist/session-row-prepared-read-DVx4OJx7.mjs';
 import { VauxrBridge } from '../dist/src/bridge.js';
 
 const key = id => `agent:assistant:vauxr:${id}`;
@@ -132,6 +132,6 @@ test('authenticated production bridge persists friendly titles through the real 
   assert.notEqual(overlap[0].runId,overlap[2].runId);
   assert.equal(overlap[0].text,`reply-${b}`);assert.equal(overlap[2].text,`reply-${a}`);
   assert.deepEqual(contexts.slice(contextStart).map(ctx=>ctx.SessionKey),[key(a),key(b)]);
-  assert.deepEqual(Object.keys(loadSessionStore(storePath)).sort(),[key(a),key(b)].sort());
+  assert.deepEqual((await listSessionEntriesAsync({ agentId: "assistant", storePath })).map(row => row.sessionKey).sort(),[key(a),key(b)].sort());
   for (const id of [a,b]) assert.equal(await readFile(history(id),'utf8'),historyBytes(id));
 });

@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 672" width="680" height="672" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 712" width="680" height="712" role="img" aria-labelledby="title desc">
   <title id="title">How an update reaches your Vauxr device</title>
-  <desc id="desc">A trusted peer session or subagent update wakes the conversation. The plugin checks the exact connected device before the assistant can speak one short update. If voice is unavailable, it replies in chat without retrying or switching devices. Realtime transcript refresh and regular voice-turn cleanup are separate paths.</desc>
+  <desc id="desc">A trusted peer session or subagent update wakes the conversation. The plugin checks the exact connected device before the assistant can speak one short update. Overlapping runs block detached speech. A delayed send can still use a later verified window in the same session. If voice is unavailable, it replies in chat without retrying or switching devices. Realtime transcript refresh and regular voice-turn cleanup are separate paths.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#78b7f5"/></marker>
   </defs>
-  <rect width="680" height="672" rx="20" fill="#101a2e"/>
+  <rect width="680" height="712" rx="20" fill="#101a2e"/>
   <g fill="none" stroke="#78b7f5" stroke-width="2" marker-end="url(#arrow)">
     <path d="M340 177V202"/><path d="M340 297V322"/>
   </g>
@@ -17,20 +17,22 @@
     <text x="56" y="158" font-family="monospace" font-size="15" fill="#a8d4ff">before_prompt_build</text>
     <rect x="36" y="208" width="608" height="84" rx="12" fill="#192c47" stroke="#40648c"/>
     <text x="56" y="233" font-size="19" font-weight="700">2. Vauxr checks whether it can speak</text>
-    <text x="56" y="256" font-size="16" fill="#d4e3f9">Only the exact connected device qualifies, and it must not be in a voice turn.</text>
+    <text x="56" y="256" font-size="16" fill="#d4e3f9">The exact device must be connected, with no active voice turn.</text>
     <text x="56" y="278" font-family="monospace" font-size="15" fill="#a8d4ff">openFollowup</text>
     <rect x="36" y="328" width="608" height="84" rx="12" fill="#192c47" stroke="#40648c"/>
     <text x="56" y="353" font-size="19" font-weight="700">3. The assistant can speak one short update</text>
     <text x="56" y="376" font-size="16" fill="#d4e3f9">It keeps the voice prompt and summarizes the update in its own words.</text>
     <text x="56" y="398" font-family="monospace" font-size="15" fill="#a8d4ff">message(action="send", channel="vauxr", ...)</text>
     <text x="36" y="441" font-size="17" font-weight="700">No voice? Reply in the same chat. Don’t retry or switch devices.</text>
-    <path d="M36 469H644" stroke="#40648c"/>
-    <text x="36" y="499" font-size="19" font-weight="700">Related paths (not follow-up steps)</text>
-    <rect x="36" y="514" width="608" height="56" rx="10" fill="#192c47"/>
-    <text x="56" y="536" font-size="16">Refresh chat after saving realtime voice messages</text>
-    <text x="56" y="558" font-family="monospace" font-size="15" fill="#a8d4ff">publishSessionTranscriptUpdateByIdentity</text>
-    <rect x="36" y="579" width="608" height="56" rx="10" fill="#192c47"/>
-    <text x="56" y="601" font-size="16">Wrap up a regular voice turn and release its follow-up hold</text>
-    <text x="56" y="623" font-family="monospace" font-size="15" fill="#a8d4ff">withReplyDispatcher</text>
+    <text x="36" y="465" font-size="15" fill="#d4e3f9">Overlapping runs block detached speech until they finish.</text>
+    <text x="36" y="486" font-size="15" fill="#d4e3f9">A delayed send can still use a later verified window in the same session.</text>
+    <path d="M36 509H644" stroke="#40648c"/>
+    <text x="36" y="539" font-size="19" font-weight="700">Related paths (not follow-up steps)</text>
+    <rect x="36" y="554" width="608" height="56" rx="10" fill="#192c47"/>
+    <text x="56" y="576" font-size="16">Refresh chat after saving realtime voice messages</text>
+    <text x="56" y="598" font-family="monospace" font-size="15" fill="#a8d4ff">publishSessionTranscriptUpdateByIdentity</text>
+    <rect x="36" y="619" width="608" height="56" rx="10" fill="#192c47"/>
+    <text x="56" y="641" font-size="16">Wrap up a regular voice turn and release its follow-up hold</text>
+    <text x="56" y="663" font-family="monospace" font-size="15" fill="#a8d4ff">withReplyDispatcher</text>
   </g>
 </svg>
