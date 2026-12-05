@@ -51,6 +51,33 @@ test('entry introspection registers safe commands/tools, preserves custom voice 
   delete globalThis.__vauxrRuntime;
 });
 
+test('an eligible follow-up adds the exact send syntax without replacing the voice prompt', async t => {
+  const { DEFAULT_VOICE_SYSTEM_PROMPT } = await import('../dist/src/defaults.js');
+  const deviceId = 'dev_' + 'a'.repeat(64);
+  const sessionKey = 'agent:assistant:vauxr:' + deviceId;
+  t.after(() => { delete globalThis.__vauxrRuntime; });
+  for (const customized of [true, false]) {
+    const cfg = config();
+    if (!customized) delete cfg.channels.vauxr.voiceSystemPrompt;
+    let hook;
+    await entry.register({ config: cfg, registrationMode: 'full', logger: { warn() {} },
+      registerChannel() {}, registerTool() {}, registerCommand() {},
+      on(name, callback) { if (name === 'before_prompt_build') hook = callback; },
+      runtime: { state: { resolveStateDir: () => '/tmp/vauxr-followup-prompt-no-io' } },
+    });
+    globalThis.__vauxrRuntime.openFollowup = async ctx => ctx.runId === 'eligible' ? deviceId : undefined;
+    const prompt = customized ? 'Custom voice prompt' : DEFAULT_VOICE_SYSTEM_PROMPT;
+    const { appendSystemContext: guidance } = await hook({}, { sessionKey, runId: 'eligible' });
+    assert.ok(guidance.startsWith(prompt + '\n\n'));
+    assert.ok(guidance.includes(`message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="...")`));
+    assert.match(guidance, /By default, speak one concise.*in your own voice/);
+    assert.match(guidance, /Never relay raw worker output.*Preserve the update in this conversation/);
+    assert.match(guidance, /reply in chat; do not retry or choose another device/);
+    assert.match(guidance, /Stay silent only if there is genuinely nothing to communicate/);
+    assert.deepEqual(await hook({}, { sessionKey, runId: 'ineligible' }), { appendSystemContext: prompt });
+  }
+});
+
 test('new gateway registration retires the old runtime and binds dispatch to the new API', async () => {
   delete globalThis.__vauxrRuntime;
   const api = () => ({ config: config(), pluginConfig: {}, registrationMode: 'full',

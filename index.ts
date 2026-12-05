@@ -84,20 +84,20 @@ const entry = defineChannelPluginEntry({
     // fully-prefixed form (`agent:<agentId>:vauxr:<deviceId>`) used by the
     // current channel.turn.run path. Either form means it's a vauxr turn.
     api.on("before_prompt_build", async (_event, ctx) => {
+      const voicePrompt = config.voiceSystemPrompt ?? DEFAULT_VOICE_SYSTEM_PROMPT;
       const deviceId = await runtime.openFollowup(ctx);
       if (deviceId) {
         return {
-          appendSystemContext: "This wake can send one spoken follow-up to the Vauxr device for this conversation. " +
-            "If a user-facing update is warranted, compose it yourself and use message send with channel " +
-            `vauxr and target ${JSON.stringify(deviceId)}. Never relay raw worker output. ` +
-            "Keep the update available in this conversation; if voice delivery is unavailable, reply in chat " +
-            "and do not retry or choose another device.",
+          appendSystemContext: `${voicePrompt}\n\n` +
+            "By default, speak one concise user-facing reply or update in your own voice using " +
+            `message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="..."). ` +
+            "Never relay raw worker output. Preserve the update in this conversation. " +
+            "If voice is unavailable, reply in chat; do not retry or choose another device. " +
+            "Stay silent only if there is genuinely nothing to communicate.",
         };
       }
       if (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey)) {
-        return {
-          appendSystemContext: config.voiceSystemPrompt ?? DEFAULT_VOICE_SYSTEM_PROMPT,
-        };
+        return { appendSystemContext: voicePrompt };
       }
       return undefined;
     });
