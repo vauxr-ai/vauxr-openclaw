@@ -9,7 +9,7 @@ import { VauxrBridge } from '../dist/src/bridge.js';
 import { runChannelInboundEvent } from 'openclaw/plugin-sdk/channel-inbound';
 import { recordInboundSession } from 'openclaw/plugin-sdk/conversation-runtime';
 import { getSessionEntry, resolveStorePath, sessionDeliveryOrigin } from 'openclaw/plugin-sdk/session-store-runtime';
-import { l as resolveGatewaySessionDisplayName } from '../node_modules/openclaw/dist/session-utils-list-RGkE30m3.mjs';
+import { K as resolveGatewaySessionDisplayName } from '../node_modules/openclaw/dist/session-row-prepared-read-DVx4OJx7.mjs';
 
 test('production realtime inbound/session path uses Standard identity and current validated titles', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vauxr-live-title-'));
@@ -25,7 +25,7 @@ test('production realtime inbound/session path uses Standard identity and curren
         return recordInboundSession({...params, trackSessionMetaTask:task=>tasks.push(task)});
       }},
       inbound:{run:runChannelInboundEvent},
-      reply:{createReplyDispatcherWithTyping(){return {dispatcher:{}};}, async dispatchReplyFromConfig({ctx,replyOptions}){
+      reply:{withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};}, async dispatchReplyFromConfig({ctx,replyOptions}){
         contexts.push(ctx); replyOptions.onAgentRunStart('run-'+contexts.length);
         emit({runId:'run-'+contexts.length, stream:'assistant', data:{delta:'done'}});
       }},

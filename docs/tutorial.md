@@ -8,7 +8,7 @@ as your source checkout.
 ## Prepare a disposable workspace
 
 You need Node/npm compatible with the lockfile, Git, and a POSIX filesystem.
-The package pins OpenClaw 2026.9.4; a newer running gateway does not replace that
+The package pins OpenClaw 2026.12.1; a newer running gateway does not replace that
 build dependency. Clone the reviewed repository and select the revision you intend
 to learn from, then run:
 

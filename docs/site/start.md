@@ -9,7 +9,7 @@ as Vauxr's default assistant.
 
 - A running Vauxr server with owner setup complete. New to it? Start with
   [Vauxr](/server/docs/start).
-- OpenClaw 2026.9.4 or later, matching the checked-in plugin compatibility metadata.
+- OpenClaw 2026.12.1 or later, matching the checked-in plugin compatibility metadata.
 - A POSIX filesystem with private permissions and file/directory fsync for the
   plugin's protected credential storage.
 - Network access from OpenClaw to both Vauxr's HTTP and channel ports.

@@ -76,8 +76,8 @@ export function createProtectedStore(stateDir: string, bindingKey: string): Prot
         await directories(true);
         try { await inspect(file, false); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-        const { writePrivateSecretFileAtomic } = await import('openclaw/plugin-sdk/infra-runtime');
-        await writePrivateSecretFileAtomic({ rootDir: parent, filePath: file, content, mode: 0o600, dirMode: 0o700 });
+        const { writeSecretFileAtomic } = await import('@openclaw/fs-safe/secret');
+        await writeSecretFileAtomic({ rootDir: parent, filePath: file, content, mode: 0o600, dirMode: 0o700 });
         await flush(file, false);
         // Flush every newly created directory entry, including the root's child.
         for (const item of [directory, parent, root]) await flush(item, true);

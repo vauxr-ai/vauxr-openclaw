@@ -2,13 +2,13 @@
 
 ## Supported credential SDK
 
-Verified against installed and development dependency OpenClaw **2026.9.3**:
+Verified against the pinned OpenClaw **2026.12.1** SDK:
 
-- Public `openclaw/plugin-sdk/infra-runtime` exports `writePrivateSecretFileAtomic({ rootDir, filePath, content, mode, dirMode })`.
+- Public `@openclaw/fs-safe/secret` exports `writeSecretFileAtomic({ rootDir, filePath, content, mode, dirMode })`.
 - Public `openclaw/plugin-sdk/secret-file` exports `readSecretFile(path, label, { rejectSymlink, rejectHardlinks, maxBytes })`.
 - `api.runtime.state.resolveStateDir()` supplies the supported state location.
-- Runtime imports of both public storage exports were exercised. Their declaration files are `dist/plugin-sdk/infra-runtime.d.ts` and `dist/plugin-sdk/secret-file.d.ts` in that release.
-- The writer uses `@openclaw/fs-safe` 0.8.5 private file primitives, including atomic replacement, root confinement and safe target validation. Its fallback fsync is best-effort; the adapter explicitly opens and flushes the file and directory ancestry and propagates failures before readback or ACK.
+- The former `openclaw/plugin-sdk/infra-runtime` export is no longer available. The plugin depends directly on the filesystem package and uses the same atomic replacement primitive.
+- The writer uses `@openclaw/fs-safe` 0.28.2 private file primitives, including atomic replacement, root confinement and safe target validation. Its fallback fsync is best-effort; the adapter explicitly opens and flushes the file and directory ancestry and propagates failures before readback or ACK.
 
 There is no invented `runtime.credentials` interface. `ProtectedStore` is a plugin-internal port implemented by `src/secret-store.ts`, not an SDK claim. Files/directories are owner-private (0600/0700). The reader rejects weakened permissions, foreign ownership, symlinks, hardlinks, nonregular files and oversized/corrupt records. Private-file exceptions are replaced with fixed errors. Construction performs no storage or network I/O during plugin introspection. Windows currently fails closed because the required POSIX privacy/directory-flush guarantee is unavailable in this adapter.
 

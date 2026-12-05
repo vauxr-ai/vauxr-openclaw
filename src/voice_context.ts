@@ -1,5 +1,17 @@
 import type { MsgContext } from "openclaw/plugin-sdk/reply-runtime";
 
+export function isCanonicalDeviceId(id: string): boolean {
+  return id.length === 68 && /^dev_[a-f0-9]{64}$/.test(id);
+}
+
+/** Extract only the configured agent's canonical Vauxr session address. */
+export function deviceIdFromVoiceSession(agentId: string, sessionKey: string): string | undefined {
+  const prefix = `agent:${agentId}:vauxr:`;
+  if (!sessionKey.startsWith(prefix)) return;
+  const id = sessionKey.slice(prefix.length);
+  return isCanonicalDeviceId(id) ? id : undefined;
+}
+
 /** Standard and Realtime share this device/session mapping. deviceId must come from the authenticated server. A validated friendly label
  * affects display only: sender, history key and tool policy continue using deviceId.
  * Timestamp uses milliseconds, unlike enrollment deadlines (Unix seconds). */

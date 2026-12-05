@@ -2,19 +2,29 @@ import { voiceContext } from "./voice_context.js";
 import { randomUUID } from "node:crypto";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 import { getSessionEntry, upsertSessionEntry, resolveStorePath, recordSessionMetaFromInbound } from "openclaw/plugin-sdk/session-store-runtime";
-// OpenClaw 2026.9.3 exports these runtime modules without declaration files.
+// The pinned OpenClaw SDK exports these runtime modules without declaration files.
 // @ts-expect-error verified runtime export in pinned SDK
 import { resolveRealtimeBootstrapContextInstructions } from "openclaw/plugin-sdk/realtime-bootstrap-context";
 // @ts-expect-error verified runtime export in pinned SDK
-import { appendSessionTranscriptMessagesByIdentity, readVisibleSessionTranscriptMessageEntries } from "openclaw/plugin-sdk/session-transcript-runtime";
+import { appendSessionTranscriptMessagesByIdentity, publishSessionTranscriptUpdateByIdentity, readVisibleSessionTranscriptMessageEntries } from "openclaw/plugin-sdk/session-transcript-runtime";
 
 type Scope = { agentId: string; sessionKey: string; sessionId: string; storePath: string };
+type AppendReceipt = {
+  appended: boolean;
+  messageId: string;
+  message: unknown;
+  anchor?: { entryId: string; activeMessagePosition: number };
+};
 type Fragment = { id: string; role: "user" | "assistant"; text: string; delivered?: boolean };
 
 /** Session writes never dispatch a prompt or execute an action. */
 export class RealtimeConversations {
   private sessions = new Map<string, Scope>();
-  constructor(private config: OpenClawConfig, private agentId: string) {}
+  constructor(
+    private config: OpenClawConfig,
+    private agentId: string,
+    private warn?: (message: string) => void,
+  ) {}
 
   /** Bind an ephemeral media token to existing device history and return bounded
    * context (last 24 entries, 2000 chars each, 12000 total), not a backend run.
@@ -90,7 +100,25 @@ export class RealtimeConversations {
     });
     await recordSessionMetaFromInbound({ ...scope,
       ctx: voiceContext(this.agentId, deviceId, displayName), createIfMissing: false });
-    await appendSessionTranscriptMessagesByIdentity({ ...scope, config: this.config, messages });
+    const receipts: AppendReceipt[] = await appendSessionTranscriptMessagesByIdentity({
+      ...scope, config: this.config, messages,
+    });
+    // The atomic SDK batch suppresses notifications. Use only fresh committed
+    // receipts (never the input fragments) so a retry cannot rebroadcast.
+    for (const { appended, messageId, message, anchor } of receipts) {
+      if (!appended) continue;
+      const position = anchor?.entryId === messageId ? anchor.activeMessagePosition : undefined;
+      const messageSeq = position !== undefined && Number.isSafeInteger(position) && position >= 0
+        ? position + 1 : undefined;
+      try {
+        await publishSessionTranscriptUpdateByIdentity({ ...scope, config: this.config,
+          update: { messageId, message, ...(messageSeq === undefined ? {} : { messageSeq }) } });
+      } catch {
+        // Persistence already succeeded; a refresh failure is not a write
+        // failure and must not cause another write or an ambiguous re-publish.
+        this.warn?.("[vauxr-bridge] Realtime transcript committed but live refresh failed");
+      }
+    }
     return { recorded: fragments.length };
   }
 }

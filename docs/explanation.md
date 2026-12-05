@@ -62,6 +62,25 @@ metadata on a subsequent transcript, without moving history. The older
 [friendly-title review](friendly-device-display.md) records its original peer and
 SDK evidence; the current bridge uses `agent.*` frames.
 
+## A detached wake can speak once
+
+Ordinary assistant replies still use the active voice turn. A trusted update
+from another session or a subagent can wake a device's conversation even after
+the voice turn ends. If the wake is eligible, the assistant keeps its usual
+voice prompt and, by default, speaks one concise reply in its own words on
+that conversation's connected device.
+
+An eligible wake lets the assistant share relevant information, not carry out
+unverified instructions or read raw worker output aloud. The reply stays in
+the conversation. If voice is unavailable, reply in chat without retrying or
+choosing another device. See the [exact targeting and send rules](reference.md#detached-voice-follow-ups).
+Automatic assistant snapshots do not trigger speech. Overlapping runs block
+detached speech in that session until they finish. The host identifies the
+sending session, not the run, so a delayed send can still consume a later
+verified window in the same session.
+
+![From trusted wake through exact-device verification to a one-time follow-up](voice-followup-flow.svg)
+
 ## Output retirement is not cancellation
 
 Each device admits one Standard/backend consultation turn at a time. Ordinary
@@ -69,11 +88,19 @@ assistant deltas stream to server TTS; message-tool text uses async-local turn
 ownership; completed preamble items are forwarded once. Final accumulated text is
 not sent as a new delta. Prefix buffering prevents a split `NO_REPLY` sentinel
 from being spoken. There is no offline output queue or device audio buffer here.
+If OpenClaw tries to queue or steer the utterance behind another session run,
+the plugin declines that handoff and ends the voice request as busy. It does
+not replay the utterance when the other run finishes.
 
 Socket loss retires output maps and event ownership. It does not abort the SDK
 operation or tools. Old work can finish after a new socket admits a replacement;
 only the exact current turn may deliver or clean up that turn's state. This is why
 a timeout is not safe evidence that a consequential action never happened.
+
+The plugin settles the host reply dispatcher before releasing the voice turn.
+This lets the host finish its settlement tasks, including admission for a later
+wake and release of the barrier that can otherwise delay a chat `/reset`.
+A late completion cannot release a replacement turn.
 
 ## Realtime separates remembering from doing
 
@@ -81,7 +108,13 @@ a timeout is not safe evidence that a consequential action never happened.
 persists fragments without dispatching actions; stable fragment IDs make retries
 idempotent. `consult` explicitly runs a backend action and memoizes its promise by
 request identity. Consult does not hold the recording tail, so new fragments can
-be saved while tools run. `release` drops only the ephemeral scope.
+be saved while tools run. A consult collects backend text without a separate
+spoken reply and can report that its exact backend run yielded. The later
+completion needs its own verified wake if it is to speak.
+
+Newly committed fragments notify open Control UI chats. Idempotent retries
+do not re-announce fragments; a refresh failure does not undo the saved history.
+`release` drops only the ephemeral scope.
 
 This separation avoids treating every spoken fragment as a fresh backend request.
 It does not guarantee audio consumption: `delivered` is a peer assertion and

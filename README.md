@@ -16,7 +16,7 @@ An OpenClaw channel plugin that connects paired Vauxr voice devices to the agent
 
 ## Compatibility and setup
 
-Requires **OpenClaw 2026.9.4 or later** with the public secret-file SDK and a POSIX filesystem supporting private permissions and file/directory fsync. The versioned server contracts are tested against Vauxr commit `4155222a24316478675e54764cd7fed73fa04145` (integration, enrollment and lifecycle v1). This is an auth migration requiring compatible server and firmware releases; older shared channel tokens are not supported.
+Requires **OpenClaw 2026.12.1 or later** with the public secret-file SDK and a POSIX filesystem supporting private permissions and file/directory fsync. The versioned server contracts are tested against Vauxr commit `4155222a24316478675e54764cd7fed73fa04145` (integration, enrollment and lifecycle v1). This is an auth migration requiring compatible server and firmware releases; older shared channel tokens are not supported.
 
 Install the plugin from a reviewed release or local build:
 
@@ -72,6 +72,11 @@ For **each** physical pairing initiation and approval, explicitly identify the i
 OTA is update initiation only, using the supplied firmware URL or `otaPublicBase`. The plugin cannot publish firmware, configure server/channel/webhook credentials, administer owners, or request credential rotation/revocation. It can receive and ACK only its own owner-initiated replacement. The server reserves `device.playback` authority but ships **no playback URL endpoint**; the plugin does not invent one. Voice playback and announcement delivery remain supported.
 
 `set_volume` requires a number from 0 to 100; `set_barge_in` requires `enabled: true` or `false`. Firmware URLs must be reachable by the device. `voiceSystemPrompt` preserves a custom voice prompt. `alsoAllow` and `targetAgent` preserve the existing per-sender OpenClaw tool policy; grant extra OpenClaw tools deliberately. Auth does not change the server's speech provider, device settings, agent selection or existing voice routing preferences.
+
+For spoken updates from another session or a subagent, see
+[how detached voice follow-ups are routed](docs/explanation.md#a-detached-wake-can-speak-once).
+An authenticated connection and a valid device target do not by themselves
+authorize speech.
 
 ## Recovery and migration
 

@@ -62,8 +62,8 @@ request IDs with `result` or a bounded `error` (not raw exceptions).
 | Operation | Payload / result / limits |
 | --- | --- |
 | `bootstrap` | Returns instructions, messages, backend `sessionId`; last 24 entries, max 2000 characters each and 12000 total. Max 128 bound scopes; guard also applies to rebinding. |
-| `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count. Undelivered assistant text marked unconfirmed. |
-| `consult` | `request` string max 32000 characters; one backend turn, collected `{text}` rather than separate voice reply. Refuses an active turn for same device. |
+| `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count and notifies open chats for newly committed fragments only. Undelivered assistant text marked unconfirmed. |
+| `consult` | `request` string max 32000 characters; one backend turn, collected `{text}` rather than a separate voice reply; includes `yielded: true` only when the exact consult run reports a yielded end. Refuses an active turn for same device. |
 | `release` | Deletes ephemeral scope, returns `{released:true}`; does not erase history. |
 
 Session tokens use 1–100 alphanumeric/underscore/hyphen characters. Deduplication
@@ -71,6 +71,50 @@ key is device + session + request ID; successes and failures are memoized up to
 4096 distinct keys per bridge lifetime, including across reconnect. Retrying a
 key with a changed payload does not execute a new operation. Non-consult operations
 serialize per device; consult is not appended to that serialization tail.
+
+## Detached voice follow-ups
+
+The host message target resolver accepts an exact connected device ID or its
+canonical `agent:<agentId>:vauxr:<deviceId>` address for the configured agent.
+It rejects names, unknown/offline IDs and malformed or mismatched addresses.
+Resolution is not permission to speak.
+
+With conversation hooks enabled, trusted inter-session provenance
+(`sessions_send`, `subagent_announce`, or `subagent_settle`) can open a
+90-second send window in the receiving device session. The explicit message
+must come from that session and name the same device. The plugin checks the
+authenticated roster without requiring a prior voice turn, and refuses
+detached delivery while that device has an active turn. The server still checks
+the playback route.
+
+For an eligible wake, the plugin keeps the configured `voiceSystemPrompt`
+(or the shared default) and appends guidance to use the exact device ID:
+
+```text
+message(action="send", channel="vauxr", target="<exact device ID>", message="...")
+```
+
+By default, send one concise user-facing reply in the assistant's own words.
+Relevant updates or reminders from peer sessions (`sessions_send`) or
+subagents can be summarized, but this guidance does not authorize unverified
+actions or raw worker relays. Preserve the reply in the receiving conversation.
+If voice is unavailable, reply in chat; do not retry or choose another device.
+Stay silent only when there is nothing to communicate.
+
+The plugin claims the window before sending one `agent.followup` frame
+(`deviceId`, `idempotencyKey`, `text`, up to 4096 characters). Only a matching
+`agent.followup.result` with the same device and idempotency key can confirm the send, with a wait
+of up to 20 seconds. `held` acknowledges custody, not audible playback.
+An unconfirmed send must not be retried; preserve the chat reply. Run completion,
+a competing run or socket retirement can close an unused window. When prompt
+builds overlap in one session, the plugin blocks detached sends until every
+tracked run ends. Other device sessions are unaffected.
+
+OpenClaw 2026.12.1 supplies the producing session to `sendText`, not the
+producing run ID. Ordinary turns are serialized, but a delayed send can still
+consume a later verified window in the same session. This is not strict
+per-run isolation. The plugin never infers the producing session from the
+destination.
 
 ## Transport failures and units
 

@@ -53,7 +53,7 @@ test('registered SDK tools update settings through production Python HTTP and in
       registerTool(tool) { tools.set(tool.name, tool); }, runtime: { events: { onAgentEvent(fn) { events = fn; return () => {}; } }, channel: {
         session: { resolveStorePath, recordInboundSession },
         inbound: { async run(args) { try { return await runChannelInboundEvent(args); } catch (error) { logs.push(String(error.stack)); throw error; } } },
-        reply: { createReplyDispatcherWithTyping() { return { dispatcher: {} }; },
+        reply: { withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping() { return { dispatcher: {} }; },
           async dispatchReplyFromConfig(args) {
             dispatches++;
             const runId = 'sdk-settings-'+dispatches;

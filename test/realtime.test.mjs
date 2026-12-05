@@ -1,15 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { RealtimeConversations } from '../dist/src/realtime.js';
 import { readVisibleSessionTranscriptMessageEntries } from 'openclaw/plugin-sdk/session-transcript-runtime';
 
-test('pinned SDK bootstraps selected profile and records without dispatch, with exact session ownership', async () => {
-  const sdk = JSON.parse(await readFile(new URL('../node_modules/openclaw/package.json', import.meta.url), 'utf8'));
-  assert.equal(sdk.version, '2026.9.4');
+// The listener is exposed on PluginRuntime.events in Gateway. The fixture
+// subscribes to the corresponding SDK event bundle without starting Gateway.
+async function subscribeToTranscript(listener) {
+  const base = process.env.VAUXR_TEST_HOST_SDK_DIST
+    ? pathToFileURL(process.env.VAUXR_TEST_HOST_SDK_DIST.replace(/\/?$/, '/'))
+    : new URL('../node_modules/openclaw/dist/', import.meta.url);
+  const files = (await readdir(base)).filter(name => /^transcript-events-.*\.mjs$/.test(name));
+  assert.equal(files.length, 1);
+  const url = new URL(files[0], base);
+  const exportName = /\bonSessionTranscriptUpdate as (\w+)/.exec(await readFile(url, 'utf8'))?.[1];
+  assert.ok(exportName);
+  return (await import(url.href))[exportName](listener);
+}
+
+test('SDK records and emits each committed fragment once, with exact session ownership', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vauxr70-realtime-'));
+  const updates = [];
+  const unsubscribe = await subscribeToTranscript(update => { if (update.message) updates.push(update); });
   try {
     const workspace = join(root, 'workspace'); await mkdir(workspace);
     await writeFile(join(workspace, 'SOUL.md'), 'You are the selected kitchen assistant.');
@@ -20,12 +35,22 @@ test('pinned SDK bootstraps selected profile and records without dispatch, with 
     assert.deepEqual(bootstrap.messages, []);
     const fragments = [{ id: 'u1', role: 'user', text: 'Remember the blue mug.' },
       { id: 'a1', role: 'assistant', text: 'The blue mug is', delivered: false }];
+    await assert.rejects(conversations.record('browser', 'session1', [fragments[0], { ...fragments[1], id: 'bad id' }]), /Invalid transcript fragment/);
+    assert.deepEqual(updates, [], 'invalid batch must not notify');
     await conversations.record('browser', 'session1', fragments);
     await conversations.record('browser', 'session1', fragments);
+    await conversations.record('browser', 'session1', []);
     const scope = conversations.scope('browser', 'session1');
     assert.equal(scope.sessionKey, 'agent:kitchen:vauxr:browser');
     const entries = await readVisibleSessionTranscriptMessageEntries(scope);
     assert.equal(entries.length, 2, 'retry must not duplicate transcript messages');
+    assert.deepEqual(updates.map(u => u.messageId), entries.map(e => e.entryId));
+    for (const [index, update] of updates.entries()) {
+      assert.equal(update.target.sessionKey, scope.sessionKey);
+      assert.equal(update.target.sessionId, scope.sessionId);
+      assert.deepEqual(update.message.content, entries[index].message.content);
+      if (update.messageSeq !== undefined) assert.equal(update.messageSeq, index + 1);
+    }
     assert.match(entries[1].message.content[0].text, /delivery unconfirmed/);
     assert.deepEqual(conversations.release('browser', 'session1'), { released: true });
     assert.throws(() => conversations.scope('browser', 'session1'), /session changed/);
@@ -33,7 +58,7 @@ test('pinned SDK bootstraps selected profile and records without dispatch, with 
     assert.equal(resume.sessionId, bootstrap.sessionId);
     assert.equal(resume.messages.length, 2);
     assert.throws(() => conversations.scope('other-browser', 'session1'), /session changed/);
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { unsubscribe(); await rm(root, { recursive: true, force: true }); }
 });
 
 test('record protocol persists whole turns once; only a unique consultation dispatches a backend action', async () => {
@@ -50,10 +75,17 @@ test('record protocol persists whole turns once; only a unique consultation disp
     channel:{
       session:{resolveStorePath(){return config.session.store;}, recordInboundSession(){}},
       inbound:{async run({adapter}){dispatches++; await adapter.resolveTurn().runDispatch();}},
-      reply:{createReplyDispatcherWithTyping(){return {dispatcher:{}};},
+      reply:{withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};},
         async dispatchReplyFromConfig({replyOptions}){
-          replyOptions.onAgentRunStart('one-action');
-          emit({runId:'one-action', stream:'assistant', data:{delta:'Action completed.'}});
+          const runId = 'action-' + dispatches;
+          if (dispatches === 1) replyOptions.onAgentRunStart('superseded-consult');
+          replyOptions.onAgentRunStart(runId);
+          emit({ runId: 'superseded-consult', stream:'lifecycle', data:{phase:'end', yielded:true} });
+          emit({ runId: 'other-action', stream:'lifecycle', data:{phase:'end', yielded:true} });
+          if (dispatches === 1 || dispatches === 4) {
+            emit({ runId, stream:'assistant', data:{delta:'Action completed.'} });
+          }
+          emit({ runId, stream:'lifecycle', data:{phase:'end', yielded:dispatches === 3 || dispatches === 4} });
         }},
     },
   }};
@@ -91,6 +123,10 @@ test('record protocol persists whole turns once; only a unique consultation disp
     await request('record', {fragments}); // retry with a new request ID still cannot duplicate history
     assert.deepEqual(await request('consult', {request:'Consult the latest outstanding request.'}, 'one-consult'), result);
     assert.equal(dispatches, 1);
+    assert.deepEqual(result, { text: 'Action completed.' });
+    assert.deepEqual(await request('consult', {request:'Ordinary empty.'}), { text: '' });
+    assert.deepEqual(await request('consult', {request:'Yielded empty.'}), { text: '', yielded: true });
+    assert.deepEqual(await request('consult', {request:'Yielded with text.'}), { text: 'Action completed.', yielded: true });
     await request('release');
     const resumed = await request('bootstrap');
     assert.equal(resumed.sessionId, bootstrap.sessionId);
