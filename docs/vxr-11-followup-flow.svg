@@ -1,25 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 430" width="680" height="430" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 672" width="680" height="672" role="img" aria-labelledby="title desc">
   <title id="title">How an update reaches your Vauxr device</title>
-  <desc id="desc">A trusted update wakes the device’s conversation. Vauxr checks the exact connected device, then the assistant can send one spoken reply. If voice is unavailable, it replies in chat without retrying or switching devices.</desc>
+  <desc id="desc">A trusted peer session or subagent update wakes the conversation. The plugin checks the exact connected device before the assistant can speak one short update. If voice is unavailable, it replies in chat without retrying or switching devices. Realtime transcript refresh and regular voice-turn cleanup are separate paths.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#78b7f5"/></marker>
   </defs>
-  <rect width="680" height="430" rx="20" fill="#101a2e"/>
+  <rect width="680" height="672" rx="20" fill="#101a2e"/>
   <g fill="none" stroke="#78b7f5" stroke-width="2" marker-end="url(#arrow)">
-    <path d="M340 149V171"/><path d="M340 248V270"/>
+    <path d="M340 177V202"/><path d="M340 297V322"/>
   </g>
   <g font-family="system-ui, sans-serif" fill="#eff6ff">
-    <text x="36" y="49" font-size="26" font-weight="700">How an update reaches your Vauxr device</text>
-    <rect x="36" y="72" width="608" height="77" rx="12" fill="#192c47" stroke="#40648c"/>
-    <text x="60" y="101" font-size="19" font-weight="700">1. A trusted update arrives</text>
-    <text x="60" y="128" font-size="16" fill="#d4e3f9">A peer session or subagent wakes the device’s conversation.</text>
-    <rect x="36" y="171" width="608" height="77" rx="12" fill="#192c47" stroke="#40648c"/>
-    <text x="60" y="200" font-size="19" font-weight="700">2. Vauxr checks the device</text>
-    <text x="60" y="227" font-size="16" fill="#d4e3f9">It must be the exact connected device, with no active voice turn.</text>
-    <rect x="36" y="270" width="608" height="77" rx="12" fill="#192c47" stroke="#40648c"/>
-    <text x="60" y="299" font-size="19" font-weight="700">3. The assistant sends one spoken reply</text>
-    <text x="60" y="326" font-size="16" fill="#d4e3f9">It keeps its voice prompt and summarizes in its own words.</text>
-    <text x="36" y="387" font-size="17" font-weight="700">No voice? Reply in the same chat.</text>
-    <text x="36" y="410" font-size="16" fill="#d4e3f9">Do not retry or switch devices.</text>
+    <text x="36" y="45" font-size="26" font-weight="700">How an update reaches your Vauxr device</text>
+    <text x="36" y="68" font-size="16" fill="#d4e3f9">From a peer session or subagent to one spoken reply</text>
+    <rect x="36" y="88" width="608" height="84" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="56" y="113" font-size="19" font-weight="700">1. A trusted update wakes the conversation</text>
+    <text x="56" y="136" font-size="16" fill="#d4e3f9">Before writing a reply, the plugin checks why the assistant woke up.</text>
+    <text x="56" y="158" font-family="monospace" font-size="15" fill="#a8d4ff">before_prompt_build</text>
+    <rect x="36" y="208" width="608" height="84" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="56" y="233" font-size="19" font-weight="700">2. Vauxr checks whether it can speak</text>
+    <text x="56" y="256" font-size="16" fill="#d4e3f9">Only the exact connected device qualifies, and it must not be in a voice turn.</text>
+    <text x="56" y="278" font-family="monospace" font-size="15" fill="#a8d4ff">openFollowup</text>
+    <rect x="36" y="328" width="608" height="84" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="56" y="353" font-size="19" font-weight="700">3. The assistant can speak one short update</text>
+    <text x="56" y="376" font-size="16" fill="#d4e3f9">It keeps the voice prompt and summarizes the update in its own words.</text>
+    <text x="56" y="398" font-family="monospace" font-size="15" fill="#a8d4ff">message(action="send", channel="vauxr", ...)</text>
+    <text x="36" y="441" font-size="17" font-weight="700">No voice? Reply in the same chat. Don’t retry or switch devices.</text>
+    <path d="M36 469H644" stroke="#40648c"/>
+    <text x="36" y="499" font-size="19" font-weight="700">Related paths (not follow-up steps)</text>
+    <rect x="36" y="514" width="608" height="56" rx="10" fill="#192c47"/>
+    <text x="56" y="536" font-size="16">Refresh chat after saving realtime voice messages</text>
+    <text x="56" y="558" font-family="monospace" font-size="15" fill="#a8d4ff">publishSessionTranscriptUpdateByIdentity</text>
+    <rect x="36" y="579" width="608" height="56" rx="10" fill="#192c47"/>
+    <text x="56" y="601" font-size="16">Wrap up a regular voice turn and release its follow-up hold</text>
+    <text x="56" y="623" font-family="monospace" font-size="15" fill="#a8d4ff">withReplyDispatcher</text>
   </g>
 </svg>
