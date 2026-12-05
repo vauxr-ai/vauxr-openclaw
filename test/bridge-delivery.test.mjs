@@ -37,12 +37,14 @@ test('every Vauxr transcript requests automatic delivery without changing shared
     assert.deepEqual(errors, []);
     assert.equal(dispatched.length, 4);
     for (const args of dispatched) {
-      const { onAgentRunStart, ...deliveryOptions } = args.replyOptions;
+      const { onAgentRunStart, turnAdoptionLifecycle, ...deliveryOptions } = args.replyOptions;
+      assert.equal(typeof turnAdoptionLifecycle.onAdopted, 'function');
       assert.equal(typeof onAgentRunStart, 'function');
       assert.deepEqual(deliveryOptions, { sourceReplyDeliveryMode: 'automatic' });
       assert.equal(args.ctx.Provider, 'vauxr');
       assert.equal(args.cfg, cfg);
     }
+    assert.equal(new Set(dispatched.map(({ctx}) => ctx.MessageSid)).size, 4);
     assert.deepEqual(cfg, original);
   }
 });
@@ -146,4 +148,87 @@ test('installed dispatcher releases registered cleanup on success and preserves 
     assert.deepEqual(order, ['cleanup-start', 'cleanup-done', 'complete', 'idle']);
     assert.equal(bridge.activeRuns.has('device-1'), false);
   }
+});
+
+test('busy voice turn refuses both OpenClaw queue and steering custody before either can execute', async () => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  const dist = process.env.VAUXR_TEST_HOST_SDK_DIST ??
+    fileURLToPath(new URL('../node_modules/openclaw/dist/', import.meta.url));
+  // Exercise the queue gate in the pinned SDK or the installed host, not a
+  // dispatch mock that simply returns the collision we expect.
+  let enqueueFollowupRun;
+  for (const name of (await readdir(dist)).filter(name => /^queue-.*\.mjs$/.test(name))) {
+    const file = join(dist, name);
+    const exported = /\benqueueFollowupRun as (\w+)/.exec(await readFile(file, 'utf8'));
+    if (exported) {
+      enqueueFollowupRun = (await import(pathToFileURL(file)))[exported[1]];
+      break;
+    }
+  }
+  assert.equal(typeof enqueueFollowupRun, 'function');
+  const sent = [];
+  let listener, attempts = 0, queueRuns = 0, busy = true;
+  const config = { agents: { list: [{ id: 'assistant' }] } };
+  const api = { config, logger: { info() {}, warn() {} }, runtime: {
+    events: { onAgentEvent(callback) { listener = callback; return () => {}; } },
+    channel: {
+      session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+      inbound: { async run({ adapter, raw, turnAdoptionLifecycle }) {
+        const turn = adapter.resolveTurn();
+        const { id } = adapter.ingest(raw);
+        assert.equal(turn.ctxPayload.MessageSid, id);
+        assert.equal(turn.ctxPayload.MessageSidFull, id);
+        assert.equal(turn.runDispatchLifecycle.turnAdoptionLifecycle, turnAdoptionLifecycle);
+        await turn.runDispatch();
+      } },
+      reply: {
+        withReplyDispatcher: ({ run }) => run(),
+        createReplyDispatcherWithTyping: () => ({ dispatcher: {} }),
+        async dispatchReplyFromConfig({ ctx, replyOptions }) {
+          attempts++;
+          if (busy) {
+            for (const steerCandidate of [true, false]) {
+              assert.equal(enqueueFollowupRun(ctx.SessionKey, {
+                messageId: ctx.MessageSid,
+                originatingChannel: 'vauxr', originatingTo: 'device-1',
+                run: { config, agentId: 'assistant', sessionId: 'voice-session', sessionKey: ctx.SessionKey },
+                turnAdoptionLifecycle: replyOptions.turnAdoptionLifecycle,
+              }, { mode: 'steer', debounceMs: 0, cap: 20, dropPolicy: 'new' },
+              'message-id', async () => { queueRuns++; }, true, { steerCandidate, storePath: '/unused/sessions.json' }), false);
+            }
+            return;
+          }
+          await replyOptions.turnAdoptionLifecycle.onAdopted();
+          replyOptions.onAgentRunStart('next-voice-run');
+          listener({ runId: 'next-voice-run', stream: 'assistant', data: { delta: 'Heard you' } });
+          listener({ runId: 'next-voice-run', stream: 'lifecycle', data: { phase: 'end' } });
+        },
+      },
+    },
+  } };
+  const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+  bridge.subscribeAgentEvents();
+  bridge.ws = { readyState: 1, send(frame) { sent.push(JSON.parse(frame)); } };
+  bridge.authenticated = true;
+
+  await bridge.dispatchTranscript('device-1', 'Okay, thanks.');
+  assert.deepEqual(sent.map(({ type, message }) => [type, message]),
+    [['agent.response.error', 'Voice session is busy']]);
+  assert.equal(bridge.activeRuns.size, 0);
+  assert.equal(bridge.runIdToTurn.size, 0);
+
+  busy = false;
+  await bridge.dispatchTranscript('device-1', 'New request');
+  assert.equal(attempts, 2);
+  assert.equal(queueRuns, 0);
+  assert.deepEqual(sent.map(frame => frame.type), [
+    'agent.response.error', 'agent.response.delta', 'agent.response.end',
+  ]);
+  assert.equal(sent[1].text, 'Heard you');
+  assert.notEqual(sent[0].runId, sent[1].runId);
+  assert.equal(sent[1].runId, sent[2].runId);
+  assert.equal(bridge.activeRuns.size, 0);
+  assert.equal(bridge.runIdToTurn.size, 0);
 });

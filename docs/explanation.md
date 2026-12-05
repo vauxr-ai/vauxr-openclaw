@@ -85,6 +85,9 @@ assistant deltas stream to server TTS; message-tool text uses async-local turn
 ownership; completed preamble items are forwarded once. Final accumulated text is
 not sent as a new delta. Prefix buffering prevents a split `NO_REPLY` sentinel
 from being spoken. There is no offline output queue or device audio buffer here.
+If OpenClaw tries to queue or steer the utterance behind another session run,
+the plugin declines that handoff and ends the voice request as busy. It does
+not replay the utterance when the other run finishes.
 
 Socket loss retires output maps and event ownership. It does not abort the SDK
 operation or tools. Old work can finish after a new socket admits a replacement;

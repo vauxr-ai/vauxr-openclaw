@@ -407,7 +407,7 @@ export class VauxrBridge {
     // Protocol-level runId sent to vauxr-ws in response frames so it can
     // correlate delta/end/error chunks back to this transcript.
     const protocolRunId = crypto.randomUUID();
-    const turnId = `vauxr-${deviceId}-${Date.now()}`;
+    const turnId = `vauxr-${protocolRunId}`;
     this.api.logger.info(
       "[vauxr-bridge] Dispatching voice turn",
     );
@@ -426,10 +426,25 @@ export class VauxrBridge {
     // Minimal inbound context. Voice channels don't carry replies, media,
     // mentions, forwards, etc. — most MsgContext fields stay undefined.
     const ctxPayload = {
+      // The host uses the inbound ID for steering identity and queue dedupe.
+      MessageSid: turnId,
+      MessageSidFull: turnId,
       Body: text,
       BodyForAgent: text,
       ...identity,
     } satisfies MsgContext;
+
+    let rejectedDeferral = false;
+    // Voice owns a live response listener, not a durable reply destination.
+    // OpenClaw reserves steering candidates through the same enqueue gate:
+    // decline custody there so neither injection nor a later run can outlive us.
+    const turnAdoptionLifecycle = {
+      onAdopted: () => {},
+      onDeferred: () => {
+        rejectedDeferral = true;
+        return false;
+      },
+    };
 
     try {
       // OpenClaw 2026.8 requires an explicit agent id when resolving session
@@ -450,6 +465,7 @@ export class VauxrBridge {
       await this.api.runtime.channel.inbound.run({
         channel: "vauxr",
         raw: { deviceId, text },
+        turnAdoptionLifecycle,
         adapter: {
           ingest: () => ({
             id: turnId,
@@ -492,6 +508,7 @@ export class VauxrBridge {
                     dispatcher,
                     replyOptions: {
                       ...replyOptions,
+                      turnAdoptionLifecycle,
                       // This turn streams replies to its originating device.
                       sourceReplyDeliveryMode: "automatic",
                       onAgentRunStart: (runId) => {
@@ -508,15 +525,12 @@ export class VauxrBridge {
                 }),
               );
             },
-            // Required since OpenClaw 2026.8 for inbound adapters. Voice
-            // turns are non-durable, so there is no adoption lifecycle. If
-            // the kernel skips dispatch, tell the device instead of leaving
-            // it waiting for TTS that will never arrive; correlation state
-            // is swept by dispatchTranscript's finally block.
+            // The prepared inbound turn and its dispatcher share custody policy.
             runDispatchLifecycle: {
-              turnAdoptionLifecycle: undefined,
-              onDispatchSkipped: (reason: unknown) => {
+              turnAdoptionLifecycle,
+              onDispatchSkipped: () => {
                 if (collect) { activeTurn.error = true; return; }
+                if (!this.ownsTurn(activeTurn)) return;
                 this.api.logger.warn(
                   "[vauxr-bridge] Dispatch skipped",
                 );
@@ -531,6 +545,15 @@ export class VauxrBridge {
           }),
         },
       });
+      if (rejectedDeferral && this.ownsTurn(activeTurn)) {
+        if (collect) throw new Error("Backend session is busy");
+        this.send({
+          type: "agent.response.error",
+          deviceId,
+          runId: protocolRunId,
+          message: "Voice session is busy",
+        });
+      }
       if (collect && activeTurn.error) throw new Error("Backend consultation failed");
       if (collect && this.ownsTurn(activeTurn)) return activeTurn.yielded;
     } catch (err) {
@@ -538,6 +561,7 @@ export class VauxrBridge {
         "[vauxr-bridge] Transcript dispatch failed",
       );
       if (collect) throw err;
+      if (!this.ownsTurn(activeTurn)) return;
       this.send({
         type: "agent.response.error",
         deviceId,
@@ -545,10 +569,9 @@ export class VauxrBridge {
         message: "Transcript dispatch failed",
       });
     } finally {
-      // channel.turn.run awaits the full turn (including the agent run inside
-      // runDispatch), so by this point all events have fired and the turn is
-      // done. Only this exact turn may clean up its correlation state; an
-      // unresolved retired dispatch may finish after a replacement starts.
+      // Inbound dispatch has finished and deferred custody was disallowed.
+      // An unresolved retired dispatch can finish after a replacement starts;
+      // only the owning turn may clear correlation state.
       if (this.ownsTurn(activeTurn)) {
         this.activeRuns.delete(deviceId);
         this.sentinelBuffer.delete(deviceId);
