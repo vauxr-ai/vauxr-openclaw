@@ -1,12 +1,29 @@
 # OpenClaw plugin API reference
 
-Implementation: `e0f6c103f904363da431f864c8b39712ee1dc329`. The plugin registers **no HTTP server or SSE endpoint**. It is an authenticated integration client of Vauxr's [HTTP API](/server/docs/api/) and [integration WebSocket](/server/docs/api-transports/#integration-websocket-agent).
+Implementation: `234ad73ad4de8ae8657932de449423392954875a`. The plugin registers **no HTTP server or SSE endpoint**. It is an authenticated integration client of Vauxr's [HTTP API](/server/docs/api/) and [integration WebSocket](/server/docs/api-transports/#integration-websocket-agent).
 
 ## Connection and authentication
 
 [Connect the plugin](connect.md) using owner-approved software enrollment. The plugin generates and retains request identity/secret; request, status, deliver and durable-save acknowledgement use `/api/integrations/v1/{action}`. The delivered integration credential is disabled until saved and acknowledged. It is not an owner token and cannot enroll browser devices or administer owner settings. Credential lifecycle uses `/api/lifecycle/v1/{action}`; see the [exact fields and states](/server/docs/api-http-auth/).
 
 The client sends `Authorization: Bearer <integration-credential>` for allowed management HTTP operations and `agent.auth` over `/agent`. It consumes `agent.transcript` and realtime requests and emits correlated responses. See the [complete wire lifecycle](/server/docs/api-transports/), including timeout, cancellation, reconnect and errors. A connected integration still must be selected as the active agent for voice routing. Connection is not proof of a completed voice turn.
+
+## Realtime history and spoken follow-ups
+
+Realtime recording saves fragments in the device's OpenClaw conversation and
+refreshes open Control UI chats for newly committed messages. A backend
+consult returns collected text without opening a second voice reply. It can
+return `yielded: true` when that exact run yields. The plugin settles the host
+reply dispatcher before releasing the turn so later wakes and chat reset are
+not held by the finished dispatcher.
+
+A trusted cross-session wake, including a yielded completion, can explicitly
+send one `agent.followup` to the same connected device. Use the exact device ID
+or its canonical `agent:<agentId>:vauxr:<deviceId>` address, not a name. The
+plugin verifies the conversation and device against the authenticated roster;
+it does not require a recent voice turn. A compatible server still authorizes
+playback. Automatic assistant output stays in chat on this path; do not retry
+uncertain sends.
 
 ## Registered tools
 
@@ -55,6 +72,6 @@ Before **each** initiate or approve, obtain the user's intended device, locally 
 
 ## Coverage and verification
 
-Source authority: [tool registrations](https://github.com/vauxr-ai/vauxr-openclaw/blob/e0f6c103f904363da431f864c8b39712ee1dc329/src/tools.ts), [HTTP client](https://github.com/vauxr-ai/vauxr-openclaw/blob/e0f6c103f904363da431f864c8b39712ee1dc329/src/api-client.ts), [enrollment/lifecycle](https://github.com/vauxr-ai/vauxr-openclaw/blob/e0f6c103f904363da431f864c8b39712ee1dc329/src/auth.ts), [stream consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/e0f6c103f904363da431f864c8b39712ee1dc329/src/bridge.ts), [realtime consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/e0f6c103f904363da431f864c8b39712ee1dc329/src/realtime.ts).
+Source authority: [tool registrations](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/tools.ts), [HTTP client](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/api-client.ts), [enrollment/lifecycle](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/auth.ts), [stream consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/bridge.ts), [realtime consumer](https://github.com/vauxr-ai/vauxr-openclaw/blob/234ad73ad4de8ae8657932de449423392954875a/src/realtime.ts).
 
 All four tool registrations and their HTTP mappings were source-checked. No plugin HTTP registrar exists. Wire fields are documented once in the server reference, checked against these consumers. Examples are illustrative placeholders, not live command, pairing or media executions. Generated dist and dependencies are excluded.

@@ -1,39 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 344" width="840" height="344" role="img" aria-labelledby="title desc">
-  <title id="title">VXR-11: one explicit follow-up to the conversation’s device</title>
-  <desc id="desc">An authenticated device roster verifies the exact connected device without a recent voice turn. A trusted inter-session wake may open one short-lived send window. The send must match the producer session and exact conversation device. The authenticated Agent socket sends once; all other paths stay chat-only.</desc>
-  <defs>
-    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#78b7f5"/></marker>
-  </defs>
-  <rect width="840" height="344" rx="20" fill="#101a2e"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 464" width="920" height="464" role="img" aria-labelledby="title desc">
+  <title id="title">How a detached cross-session wake can speak once</title>
+  <desc id="desc">Verify the receiving conversation and connected device before claiming one send. Consult and transcript recording stay separate from playback. Settle the dispatcher before releasing the voice turn.</desc>
+  <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#78b7f5"/></marker></defs>
+  <rect width="920" height="464" rx="20" fill="#101a2e"/>
+  <g stroke="#78b7f5" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M290 145H326"/><path d="M590 145H626"/>
+    <path d="M460 194V222H140V242"/><path d="M760 194V242"/>
+  </g>
   <g font-family="system-ui, sans-serif" fill="#eff6ff">
-    <text x="28" y="39" font-size="23" font-weight="700">One spoken follow-up, only on the conversation’s device</text>
-    <text x="28" y="66" font-size="15" fill="#a8bcd8">The active voice reply path is unchanged · Vauxr OpenClaw plugin</text>
-    <g fill="#192c47" stroke="#40648c">
-      <rect x="28" y="96" width="232" height="96" rx="12"/>
-      <rect x="304" y="96" width="232" height="96" rx="12"/>
-      <rect x="580" y="96" width="232" height="96" rx="12"/>
-      <rect x="28" y="234" width="370" height="82" rx="12"/>
-      <rect x="442" y="234" width="370" height="82" rx="12"/>
-    </g>
-    <g stroke="#78b7f5" stroke-width="2" fill="none" marker-end="url(#arrow)">
-      <path d="M260 144H298"/>
-      <path d="M536 144H574"/>
-      <path d="M420 192V211H213V228"/>
-      <path d="M696 192V211H627V228"/>
-    </g>
-    <g font-size="16" font-weight="700">
-      <text x="44" y="123">Authenticated device roster</text>
-      <text x="320" y="123">Trusted inter-session wake</text>
-      <text x="596" y="123">Claim and send once</text>
-      <text x="44" y="263">Chat only</text>
-      <text x="458" y="263">Authenticated /agent socket</text>
-    </g>
-    <g font-size="14" fill="#c7d9ef">
-      <text x="44" y="149">Check that device A is online</text><text x="44" y="169">for its canonical session</text>
-      <text x="320" y="149">Open up to 90 seconds for</text><text x="320" y="169">this wake and producer session</text>
-      <text x="596" y="149">Require exact session and A</text><text x="596" y="169">Never fall back to device B</text>
-      <text x="44" y="287">Missing authority, end, error, or expiry.</text><text x="44" y="305">No assistant deltas or tool output are spoken.</text>
-      <text x="458" y="287">One stable key; server checks device authority.</text><text x="458" y="305">No reconnect retry after an uncertain result.</text>
-    </g>
+    <text x="30" y="48" font-size="25" font-weight="700">One spoken follow-up to the receiving conversation’s device</text>
+    <text x="30" y="76" font-size="16" fill="#a8bcd8">Detached path only · ordinary voice replies stay on their active turn</text>
+    <rect x="30" y="96" width="260" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="50" y="126" font-size="17" font-weight="700">Trusted cross-session wake</text>
+    <text x="50" y="152" font-size="15" fill="#c2d3eb">Includes yielded completion</text>
+    <text x="50" y="174" font-size="15" fill="#c2d3eb">Not an automatic chat snapshot</text>
+    <rect x="330" y="96" width="260" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="350" y="126" font-size="17" font-weight="700">Verify exact target</text>
+    <text x="350" y="152" font-size="15" fill="#c2d3eb">Receiving session + online ID</text>
+    <text x="350" y="174" font-size="15" fill="#c2d3eb">No live turn on that device</text>
+    <rect x="630" y="96" width="260" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="650" y="126" font-size="17" font-weight="700">Claim one explicit send</text>
+    <text x="650" y="152" font-size="15" fill="#c2d3eb">Same producer session + ID</text>
+    <text x="650" y="174" font-size="15" fill="#c2d3eb">Authenticated agent.followup</text>
+    <rect x="30" y="246" width="370" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="50" y="276" font-size="17" font-weight="700">If verification fails: no speech</text>
+    <text x="50" y="302" font-size="15" fill="#c2d3eb">Names and offline devices are not targets.</text>
+    <text x="50" y="324" font-size="15" fill="#c2d3eb">Keep the reply in chat.</text>
+    <rect x="520" y="246" width="370" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="540" y="276" font-size="17" font-weight="700">Server checks playback route</text>
+    <text x="540" y="302" font-size="15" fill="#c2d3eb">Held confirms custody, not sound.</text>
+    <text x="540" y="324" font-size="15" fill="#c2d3eb">Do not retry an uncertain send.</text>
+    <rect x="30" y="354" width="420" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="50" y="384" font-size="17" font-weight="700">Realtime record and consult</text>
+    <text x="50" y="410" font-size="15" fill="#c2d3eb">Fresh commits refresh chat. Consult can yield</text>
+    <text x="50" y="432" font-size="15" fill="#c2d3eb">without opening a second spoken reply.</text>
+    <rect x="470" y="354" width="420" height="98" rx="12" fill="#192c47" stroke="#40648c"/>
+    <text x="490" y="384" font-size="17" font-weight="700">Before releasing a voice turn</text>
+    <text x="490" y="410" font-size="15" fill="#c2d3eb">Settle the reply dispatcher so later wakes</text>
+    <text x="490" y="432" font-size="15" fill="#c2d3eb">and chat reset are not held by the old turn.</text>
   </g>
 </svg>

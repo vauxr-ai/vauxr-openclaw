@@ -73,6 +73,11 @@ OTA is update initiation only, using the supplied firmware URL or `otaPublicBase
 
 `set_volume` requires a number from 0 to 100; `set_barge_in` requires `enabled: true` or `false`. Firmware URLs must be reachable by the device. `voiceSystemPrompt` preserves a custom voice prompt. `alsoAllow` and `targetAgent` preserve the existing per-sender OpenClaw tool policy; grant extra OpenClaw tools deliberately. Auth does not change the server's speech provider, device settings, agent selection or existing voice routing preferences.
 
+For delayed replies from another session, see
+[how detached voice follow-ups are routed](docs/explanation.md#a-detached-wake-can-speak-once).
+An authenticated connection and a valid device target do not by themselves
+authorize speech.
+
 ## Recovery and migration
 
 Back up existing configuration and private state consistently before upgrading. Preserve voice prompts, agent routing, per-sender tool choices, speech providers and device settings. Remove obsolete `token` fields from Vauxr plugin/channel configuration; never replace them with an owner token. Restart with the compatible server/plugin releases, approve fresh integration enrollment, select the active channel and verify voice and device tools. Re-pair firmware using its documented physical procedure. Rollback must restore a mutually compatible server/plugin/firmware set and consistent private state; restoring old credentials is not a revocation-safe compatibility mode.

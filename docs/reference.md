@@ -62,8 +62,8 @@ request IDs with `result` or a bounded `error` (not raw exceptions).
 | Operation | Payload / result / limits |
 | --- | --- |
 | `bootstrap` | Returns instructions, messages, backend `sessionId`; last 24 entries, max 2000 characters each and 12000 total. Max 128 bound scopes; guard also applies to rebinding. |
-| `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count. Undelivered assistant text marked unconfirmed. |
-| `consult` | `request` string max 32000 characters; one backend turn, collected `{text}` rather than separate voice reply. Refuses an active turn for same device. |
+| `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count and notifies open chats for newly committed fragments only. Undelivered assistant text marked unconfirmed. |
+| `consult` | `request` string max 32000 characters; one backend turn, collected `{text}` rather than a separate voice reply; includes `yielded: true` only when the exact consult run reports a yielded end. Refuses an active turn for same device. |
 | `release` | Deletes ephemeral scope, returns `{released:true}`; does not erase history. |
 
 Session tokens use 1–100 alphanumeric/underscore/hyphen characters. Deduplication
@@ -71,6 +71,28 @@ key is device + session + request ID; successes and failures are memoized up to
 4096 distinct keys per bridge lifetime, including across reconnect. Retrying a
 key with a changed payload does not execute a new operation. Non-consult operations
 serialize per device; consult is not appended to that serialization tail.
+
+## Detached voice follow-ups
+
+The host message target resolver accepts an exact connected device ID or its
+canonical `agent:<agentId>:vauxr:<deviceId>` address for the configured agent.
+It rejects names, unknown/offline IDs and malformed or mismatched addresses.
+Resolution is not permission to speak.
+
+With conversation hooks enabled, trusted inter-session provenance
+(`sessions_send`, `subagent_announce`, or `subagent_settle`) can open a
+90-second send window in the receiving device session. The explicit message
+must come from that session and name the same device. The plugin checks the
+authenticated roster without requiring a prior voice turn, and refuses
+detached delivery while that device has an active turn. The server still checks
+the playback route.
+
+The plugin claims the window before sending one `agent.followup` frame
+(`deviceId`, `idempotencyKey`, `text`, up to 4096 characters). Only a matching
+`agent.followup.result` with the same device and idempotency key can confirm the send, with a wait
+of up to 20 seconds. `held` acknowledges custody, not audible playback.
+An unconfirmed send must not be retried; preserve the chat reply. Run completion,
+a competing run or socket retirement can close an unused window.
 
 ## Transport failures and units
 

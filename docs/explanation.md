@@ -62,6 +62,18 @@ metadata on a subsequent transcript, without moving history. The older
 [friendly-title review](friendly-device-display.md) records its original peer and
 SDK evidence; the current bridge uses `agent.*` frames.
 
+## A detached wake can speak once
+
+Ordinary assistant replies still use the active voice turn. A later, trusted
+cross-session wake (including a yielded subagent completion) can send one
+explicit follow-up to the connected device for the receiving conversation.
+The [exact target rules](reference.md#detached-voice-follow-ups) apply; a room
+name or recently used device is not a substitute. A retired turn cannot grant
+this permission, and an active turn never falls through to the detached path.
+Automatic assistant snapshots do not trigger speech.
+
+![From trusted wake through exact-device verification to a one-time follow-up](vxr-11-followup-flow.svg)
+
 ## Output retirement is not cancellation
 
 Each device admits one Standard/backend consultation turn at a time. Ordinary
@@ -75,13 +87,24 @@ operation or tools. Old work can finish after a new socket admits a replacement;
 only the exact current turn may deliver or clean up that turn's state. This is why
 a timeout is not safe evidence that a consequential action never happened.
 
+The plugin settles the host reply dispatcher before releasing the voice turn.
+This lets the host finish its settlement tasks, including admission for a later
+wake and release of the barrier that can otherwise delay a chat `/reset`.
+A late completion cannot release a replacement turn.
+
 ## Realtime separates remembering from doing
 
 `bootstrap` binds an ephemeral media scope to durable device history. `record`
 persists fragments without dispatching actions; stable fragment IDs make retries
 idempotent. `consult` explicitly runs a backend action and memoizes its promise by
 request identity. Consult does not hold the recording tail, so new fragments can
-be saved while tools run. `release` drops only the ephemeral scope.
+be saved while tools run. A consult collects backend text without a separate
+spoken reply and can report that its exact backend run yielded. The later
+completion needs its own verified wake if it is to speak.
+
+Newly committed fragments notify open Control UI chats. Idempotent retries
+do not re-announce fragments; a refresh failure does not undo the saved history.
+`release` drops only the ephemeral scope.
 
 This separation avoids treating every spoken fragment as a fresh backend request.
 It does not guarantee audio consumption: `delivered` is a peer assertion and
