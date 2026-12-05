@@ -87,11 +87,10 @@ export class RealtimeConversations {
     const messages = fragments.map(f => {
       if (!f || !/^[a-zA-Z0-9_-]{1,100}$/.test(f.id) || !["user", "assistant"].includes(f.role)
           || typeof f.text !== "string" || f.text.length > 16000) throw new Error("Invalid transcript fragment");
-      // Playback cannot be proven after interruption/disconnect. Keep generated
-      // text explicitly marked instead of claiming the full output was heard.
-      const text = f.role === "assistant" && !f.delivered ? `[Voice output; delivery unconfirmed] ${f.text}` : f.text;
       return { eventId: `vauxr-${session}-${f.id}`, message: {
-        role: f.role, content: [{ type: "text", text }], timestamp: Date.now(),
+        role: f.role, content: [{ type: "text", text: f.text }], timestamp: Date.now(),
+        // Delivery is display metadata, not part of what the assistant said.
+        ...(f.role === "assistant" && !f.delivered ? { senderLabel: "Voice output; delivery unconfirmed" } : {}),
         idempotencyKey: `vauxr-${session}-${f.id}`,
         ...(f.role === "assistant" ? { api: "openai-responses", provider: "openai", model: "gpt-live-1", stopReason: "stop",
           usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,

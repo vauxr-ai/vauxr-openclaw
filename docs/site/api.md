@@ -12,10 +12,17 @@ The client sends `Authorization: Bearer <integration-credential>` for allowed ma
 
 Realtime recording saves fragments in the device's OpenClaw conversation and
 refreshes open Control UI chats for newly committed messages. A backend
-consult returns collected text without opening a second voice reply. It can
+consult returns collected text without opening a second voice reply or adding a
+synthetic user message. Unconfirmed delivery appears in the assistant sender
+label, not in the recorded speech. A consult can
 return `yielded: true` when that exact run yields. The plugin settles the host
 reply dispatcher before releasing the turn so later wakes and chat reset are
 not held by the finished dispatcher.
+
+`vauxr_context_action` supports only physical Live listening controls:
+`voice_end`, or `voice_follow_up` with 1–8 seconds. The plugin uses the
+existing `agent.ui.action` and `agent.ui.result` frames for compatibility;
+the browser companion tools are no longer registered.
 
 A trusted cross-session wake, including a yielded completion, can explicitly
 send one `agent.followup` to the same connected device. Use the exact device ID
