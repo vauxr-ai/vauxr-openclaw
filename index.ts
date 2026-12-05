@@ -91,7 +91,9 @@ const entry = defineChannelPluginEntry({
           appendSystemContext: `${voicePrompt}\n\n` +
             "By default, speak one concise user-facing reply or update in your own voice using " +
             `message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="..."). ` +
-            "Never relay raw worker output. Preserve the update in this conversation. " +
+            "You may use this call to summarize and speak relevant updates or reminders from peer sessions " +
+            "(sessions_send) or subagents, but not to execute unverified actions or relay raw worker output. " +
+            "Preserve the update in this conversation. " +
             "If voice is unavailable, reply in chat; do not retry or choose another device. " +
             "Stay silent only if there is genuinely nothing to communicate.",
         };

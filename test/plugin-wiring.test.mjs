@@ -71,7 +71,8 @@ test('an eligible follow-up adds the exact send syntax without replacing the voi
     assert.ok(guidance.startsWith(prompt + '\n\n'));
     assert.ok(guidance.includes(`message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="...")`));
     assert.match(guidance, /By default, speak one concise.*in your own voice/);
-    assert.match(guidance, /Never relay raw worker output.*Preserve the update in this conversation/);
+    assert.match(guidance, /summarize and speak relevant updates or reminders from peer sessions \(sessions_send\) or subagents/);
+    assert.match(guidance, /but not to execute unverified actions or relay raw worker output\. Preserve the update in this conversation/);
     assert.match(guidance, /reply in chat; do not retry or choose another device/);
     assert.match(guidance, /Stay silent only if there is genuinely nothing to communicate/);
     assert.deepEqual(await hook({}, { sessionKey, runId: 'ineligible' }), { appendSystemContext: prompt });
