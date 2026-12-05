@@ -75,7 +75,7 @@ test('record protocol persists whole turns once; only a unique consultation disp
     channel:{
       session:{resolveStorePath(){return config.session.store;}, recordInboundSession(){}},
       inbound:{async run({adapter}){dispatches++; await adapter.resolveTurn().runDispatch();}},
-      reply:{createReplyDispatcherWithTyping(){return {dispatcher:{}};},
+      reply:{withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};},
         async dispatchReplyFromConfig({replyOptions}){
           const runId = 'action-' + dispatches;
           if (dispatches === 1) replyOptions.onAgentRunStart('superseded-consult');

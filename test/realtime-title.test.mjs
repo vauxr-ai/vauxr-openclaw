@@ -25,7 +25,7 @@ test('production realtime inbound/session path uses Standard identity and curren
         return recordInboundSession({...params, trackSessionMetaTask:task=>tasks.push(task)});
       }},
       inbound:{run:runChannelInboundEvent},
-      reply:{createReplyDispatcherWithTyping(){return {dispatcher:{}};}, async dispatchReplyFromConfig({ctx,replyOptions}){
+      reply:{withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};}, async dispatchReplyFromConfig({ctx,replyOptions}){
         contexts.push(ctx); replyOptions.onAgentRunStart('run-'+contexts.length);
         emit({runId:'run-'+contexts.length, stream:'assistant', data:{delta:'done'}});
       }},

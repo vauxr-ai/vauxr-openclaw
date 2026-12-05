@@ -22,7 +22,7 @@ test('every Vauxr transcript requests automatic delivery without changing shared
           await turn.runDispatch();
         } },
         reply: {
-          createReplyDispatcherWithTyping() { return { dispatcher: {} }; },
+          withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping() { return { dispatcher: {} }; },
           async dispatchReplyFromConfig(args) { dispatched.push(args); },
         },
       } },
@@ -59,7 +59,7 @@ test('late message-tool progress from a retired turn cannot leak into its replac
       session: { resolveStorePath() { return '/unused'; }, recordInboundSession() {} },
       inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
       reply: {
-        createReplyDispatcherWithTyping() { return { dispatcher: {} }; },
+        withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping() { return { dispatcher: {} }; },
         async dispatchReplyFromConfig() {
           const blocked = new Promise(resolve => { releaseOld = resolve; });
           markStarted();
@@ -84,4 +84,66 @@ test('late message-tool progress from a retired turn cannot leak into its replac
   assert.notEqual(oldTurn, replacement);
   assert.equal(bridge.activeRuns.get('device-1'), replacement);
   assert.deepEqual(sent, []);
+});
+
+test('installed dispatcher releases registered cleanup on success and preserves the dispatch error', {
+  skip: !process.env.VAUXR_TEST_HOST_SDK_DIST && 'Set VAUXR_TEST_HOST_SDK_DIST to installed OpenClaw dist',
+}, async () => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const dist = process.env.VAUXR_TEST_HOST_SDK_DIST;
+  const files = await readdir(dist);
+  const load = async (prefix, names) => {
+    const file = join(dist, files.find(name => name.startsWith(prefix) && name.endsWith('.mjs')));
+    const source = await readFile(file, 'utf8');
+    const mod = await import(pathToFileURL(file));
+    return names.map(name => mod[new RegExp('\\b' + name + ' as (\\w+)').exec(source)?.[1]]);
+  };
+  const [withReplyDispatcher, registerSettledTask] = await load('dispatch-dispatcher-',
+    ['withReplyDispatcher', 'registerReplyDispatcherSettledTask']);
+  const [createDispatcher] = await load('reply-dispatcher-', ['createReplyDispatcherWithTyping']);
+  for (const throws of [false, true]) {
+    const order = [];
+    const dispatchError = new Error('original dispatch error');
+    let release, started;
+    const barrier = new Promise(resolve => { release = resolve; });
+    const enteredCleanup = new Promise(resolve => { started = resolve; });
+    const config = { agents: { list: [{ id: 'assistant' }] } };
+    const api = { config, logger: { info() {}, warn() {} }, runtime: { channel: {
+      session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+      inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
+      reply: {
+        withReplyDispatcher,
+        createReplyDispatcherWithTyping(options) {
+          const result = createDispatcher(options);
+          return { ...result,
+            markRunComplete() { order.push('complete'); result.markRunComplete(); },
+            markDispatchIdle() { order.push('idle'); result.markDispatchIdle(); },
+          };
+        },
+        async dispatchReplyFromConfig({ dispatcher, replyOptions }) {
+          assert.equal(typeof replyOptions.onTypingController, 'function');
+          registerSettledTask(dispatcher, async () => {
+            order.push('cleanup-start');
+            started();
+            await barrier;
+            order.push('cleanup-done');
+            if (throws) throw new Error('cleanup error must not replace dispatch error');
+          });
+          if (throws) throw dispatchError;
+        },
+      },
+    } } };
+    const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+    const run = bridge.dispatchTranscript('device-1', 'test', undefined, () => {});
+    const checked = throws ? assert.rejects(run, error => error === dispatchError) : run;
+    await enteredCleanup;
+    assert.deepEqual(order, ['cleanup-start']);
+    assert.equal(bridge.activeRuns.has('device-1'), true);
+    release();
+    await checked;
+    assert.deepEqual(order, ['cleanup-start', 'cleanup-done', 'complete', 'idle']);
+    assert.equal(bridge.activeRuns.has('device-1'), false);
+  }
 });

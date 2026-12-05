@@ -48,7 +48,7 @@ test('authenticated production bridge persists friendly titles through the real 
         return recordInboundSession({...params,trackSessionMetaTask:task=>metaTasks.push(task)});
       }},
       inbound:{async run(params){try{return await runChannelInboundEvent(params);}finally{completions.push(params.raw.deviceId);}}},
-      reply:{createReplyDispatcherWithTyping(){return {dispatcher:{}};},async dispatchReplyFromConfig(args){
+      reply:{withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};},async dispatchReplyFromConfig(args){
         contexts.push(args.ctx);
         const runId=`sdk-${++sdkRun}`;
         args.replyOptions.onAgentRunStart(runId);

@@ -103,7 +103,7 @@ test('message-tool progress is spoken before the final assistant response',async
     session:{resolveStorePath(){return '/unused';},recordInboundSession(){}},
     inbound:{async run({adapter}){await adapter.resolveTurn().runDispatch();}},
     reply:{
-      createReplyDispatcherWithTyping(){return{dispatcher:{}};},
+      withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return{dispatcher:{}};},
       async dispatchReplyFromConfig({replyOptions}){
         replyOptions.onAgentRunStart('sdk-progress-run');
         const delivered=await vauxrPlugin.outbound.sendText({cfg:{},to:'dev-test',text:'I am checking that now.'});
@@ -145,7 +145,7 @@ test('native commentary preamble is spoken once before the final assistant respo
     session:{resolveStorePath(){return '/unused';},recordInboundSession(){}},
     inbound:{async run({adapter}){await adapter.resolveTurn().runDispatch();}},
     reply:{
-      createReplyDispatcherWithTyping(){return{dispatcher:{}};},
+      withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return{dispatcher:{}};},
       async dispatchReplyFromConfig({replyOptions}){
         replyOptions.onAgentRunStart('sdk-commentary-run');
         emit({runId:'sdk-commentary-run',stream:'item',data:{kind:'preamble',title:'Preamble',phase:'update',progressText:'I am checking',itemId:'commentary-1'}});
@@ -212,7 +212,7 @@ const api={config:{channels:{vauxr:{targetAgent:'tls-agent'}}},
       assert.equal(turn.routeSessionKey,'agent:tls-agent:vauxr:tls-device');
       await turn.runDispatch();processed++;
     }},
-    reply:{createReplyDispatcherWithTyping(){return {dispatcher:{}};},
+    reply:{withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};},
       async dispatchReplyFromConfig({ctx,replyOptions}){
         assert.equal(ctx.Body,'post-ready');assert.equal(ctx.From,'tls-device');
         assert.equal(replyOptions.sourceReplyDeliveryMode,'automatic');
@@ -407,7 +407,7 @@ for (const replacement of ['stop/start', 'socket close']) {
         return promise;
       }},
       reply: {
-        createReplyDispatcherWithTyping(){return {dispatcher:{}};},
+        withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping(){return {dispatcher:{}};},
         dispatchReplyFromConfig({replyOptions,ctx}) {
           return new Promise((resolve,reject) => pending.push({resolve,reject,start:replyOptions.onAgentRunStart,sessionKey:ctx.SessionKey}));
         },

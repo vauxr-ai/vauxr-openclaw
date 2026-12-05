@@ -71,7 +71,7 @@ function fixture(t, url) {
         session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
         inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
         reply: {
-          createReplyDispatcherWithTyping: () => ({ dispatcher: {} }),
+          withReplyDispatcher: ({run}) => run(), createReplyDispatcherWithTyping: () => ({ dispatcher: {} }),
           async dispatchReplyFromConfig({ ctx, replyOptions }) {
             replyOptions.onAgentRunStart('voice-' + ctx.SenderId);
           },

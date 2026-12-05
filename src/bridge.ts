@@ -474,30 +474,37 @@ export class VauxrBridge {
               // channel outbound adapter, bound below to this exact turn. The
               // reply dispatcher's `deliver` remains a no-op; it only satisfies
               // the channel-turn contract.
-              const { dispatcher } =
-                this.api.runtime.channel.reply.createReplyDispatcherWithTyping({
-                  deliver: async () => undefined,
-                });
+              const reply = this.api.runtime.channel.reply;
+              const { dispatcher, replyOptions, markRunComplete, markDispatchIdle } =
+                reply.createReplyDispatcherWithTyping({ deliver: async () => undefined });
               return await outboundTurnContext.run(
                 { bridge: this, turn: activeTurn },
-                () => this.api.runtime.channel.reply.dispatchReplyFromConfig({
-                  ctx: ctxPayload as never,
-                  cfg,
+                () => reply.withReplyDispatcher({
                   dispatcher,
-                  // Voice replies are streamed to the originating device above.
-                  // Do not inherit a harness/config default requiring message.send.
-                  replyOptions: {
-                    sourceReplyDeliveryMode: "automatic",
-                    onAgentRunStart: (runId) => {
-                      if (this.activeRuns.get(deviceId) === activeTurn) {
-                        this.runIdToTurn.set(runId, activeTurn);
-                        if (collect && activeTurn.consultRunId !== runId) {
-                          activeTurn.consultRunId = runId;
-                          activeTurn.yielded = undefined;
-                        }
-                      }
-                    },
+                  // waitForIdle alone cannot run host-registered settlement
+                  // tasks that release follow-up admission and reset barriers.
+                  onSettled: () => {
+                    try { markRunComplete(); } finally { markDispatchIdle(); }
                   },
+                  run: () => reply.dispatchReplyFromConfig({
+                    ctx: ctxPayload as never,
+                    cfg,
+                    dispatcher,
+                    replyOptions: {
+                      ...replyOptions,
+                      // This turn streams replies to its originating device.
+                      sourceReplyDeliveryMode: "automatic",
+                      onAgentRunStart: (runId) => {
+                        if (this.activeRuns.get(deviceId) === activeTurn) {
+                          this.runIdToTurn.set(runId, activeTurn);
+                          if (collect && activeTurn.consultRunId !== runId) {
+                            activeTurn.consultRunId = runId;
+                            activeTurn.yielded = undefined;
+                          }
+                        }
+                      },
+                    },
+                  }),
                 }),
               );
             },
