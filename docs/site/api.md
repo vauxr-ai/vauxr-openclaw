@@ -12,8 +12,9 @@ The client sends `Authorization: Bearer <integration-credential>` for allowed ma
 
 Realtime recording saves fragments in the device's OpenClaw conversation and
 refreshes open Control UI chats for newly committed messages. A backend
-consult returns collected text without opening a second voice reply or adding a
-synthetic user message. Unconfirmed delivery appears in the assistant sender
+consult returns collected text without opening a second voice reply. The server
+omits the triggering utterance from `record` because the backend saves that
+utterance as the user turn, without a synthetic prompt. Unconfirmed delivery appears in the assistant sender
 label, not in the recorded speech. A consult can
 return `yielded: true` when that exact run yields. The plugin settles the host
 reply dispatcher before releasing the turn so later wakes and chat reset are

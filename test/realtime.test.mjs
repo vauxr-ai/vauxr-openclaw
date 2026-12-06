@@ -175,10 +175,14 @@ test('record protocol persists whole turns once; only a unique consultation disp
     ];
     await request('record', {fragments:fragments.slice(0,2)});
     assert.equal(dispatches, 0, 'recording does not execute tools');
-    const result = await request('consult', {request:'Consult the latest outstanding request.'}, 'one-consult');
+    for (const requestText of ['', ' \t\n ']) {
+      assert.deepEqual(await request('consult', {request:requestText}), { text: '' });
+    }
+    assert.equal(dispatches, 0, 'blank consultations do not create a turn');
+    const result = await request('consult', {request:'Set the lamp to blue.'}, 'one-consult');
     await request('record', {fragments:fragments.slice(2)}); // interruption is history, not another action
     await request('record', {fragments}); // retry with a new request ID still cannot duplicate history
-    assert.deepEqual(await request('consult', {request:'Consult the latest outstanding request.'}, 'one-consult'), result);
+    assert.deepEqual(await request('consult', {request:'Set the lamp to blue.'}, 'one-consult'), result);
     assert.equal(dispatches, 1);
     assert.deepEqual(result, { text: 'Action completed.' });
     assert.deepEqual(await request('consult', {request:'Ordinary empty.'}), { text: '' });
@@ -190,8 +194,9 @@ test('record protocol persists whole turns once; only a unique consultation disp
     assert.deepEqual(resumed.messages, fragments.map(f => ({role:f.role, content:f.text})));
     assert.deepEqual(actions, [{op:'voice_end'}, {op:'voice_follow_up', seconds:4}]);
     assert.equal(dispatchOptions.length, 4);
-    assert.ok(dispatchOptions.every(option => option.suppress === true));
-    assert.match(dispatchOptions[0].body, /Consult the latest outstanding request/);
+    assert.ok(dispatchOptions.every(option => option.suppress === undefined));
+    assert.deepEqual(dispatchOptions.map(option => option.body),
+      ['Set the lamp to blue.', 'Ordinary empty.', 'Yielded empty.', 'Yielded with text.']);
     // Older servers may still send browser context alongside real transcripts.
     const standardEnd = once(socket, 'message', {signal:AbortSignal.timeout(5000)});
     socket.send(JSON.stringify({type:'agent.transcript', deviceId:'browser', text:'Real Standard utterance.',

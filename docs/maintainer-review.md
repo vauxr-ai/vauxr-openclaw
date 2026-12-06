@@ -41,7 +41,9 @@ There is no plugin audio buffer: playback, interruption and TTS belong to the se
 
 Realtime uses the same device session history. `bootstrap` obtains context;
 `record` persists fragments without dispatch; `consult` runs the backend once per
-memoized request key; `release` deletes ephemeral scope, not transcript history.
+memoized request key and saves its actual utterance. The server omits that
+utterance from `record` to avoid a duplicate. `release` deletes ephemeral scope,
+not transcript history.
 Non-consult operations serialize per device. Consult is deliberately not the tail,
 so recording can continue while it runs. A media timeout/cancel does not cancel
 backend tools: inspect action status before retrying with a new request ID.

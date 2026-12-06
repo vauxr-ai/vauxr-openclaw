@@ -68,7 +68,7 @@ request IDs with `result` or a bounded `error` (not raw exceptions).
 | --- | --- |
 | `bootstrap` | Returns instructions, messages, backend `sessionId`; last 24 entries, max 2000 characters each and 12000 total. Max 128 bound scopes; guard also applies to rebinding. |
 | `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count and notifies open chats for newly committed fragments only. When delivery is unconfirmed, the assistant message carries a `senderLabel`; its text is unchanged. |
-| `consult` | `request` string max 32000 characters; one backend turn, collected `{text}` rather than a separate voice reply or user message in history; includes `yielded: true` only when the exact consult run reports a yielded end. Refuses an active turn for same device. |
+| `consult` | `request` is the actual utterance (max 32000 characters); omit that utterance from `record` because normal backend dispatch saves it. Blank requests return empty `{text}` without dispatch. A consult collects `{text}` without a separate voice reply; includes `yielded: true` only when the exact consult run reports a yielded end. Refuses an active turn for same device. |
 | `release` | Deletes ephemeral scope, returns `{released:true}`; does not erase history. |
 
 Session tokens use 1–100 alphanumeric/underscore/hyphen characters. Deduplication

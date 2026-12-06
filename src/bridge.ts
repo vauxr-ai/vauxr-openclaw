@@ -355,14 +355,12 @@ export class VauxrBridge {
           if (operation === "record") return this.conversations.record(deviceId, session, payload.fragments as never, frame.deviceDisplayName);
           if (operation === "consult") {
             if (typeof payload.request !== "string" || payload.request.length > 32000) throw new Error("Invalid consultation");
+            if (!payload.request.trim()) return { text: "" };
             if (this.activeRuns.has(deviceId)) throw new Error("A backend turn is already running");
             let text = "";
-            // This is a new consultation, not replay of prior turns. Full voice
-            // history was recorded without dispatch. Only this request runs tools.
-            const yielded = await this.dispatchTranscript(deviceId,
-              "Realtime voice consultation. Use the recorded conversation for context. " +
-              "Resolve only the latest outstanding request, do not repeat completed actions. " +
-              "Return results to the voice assistant; do not announce or send another reply.\n" + payload.request,
+            // The server excludes this utterance from record; normal dispatch
+            // persists it as the user turn and runs the backend with its usual tools.
+            const yielded = await this.dispatchTranscript(deviceId, payload.request,
               frame.deviceDisplayName, delta => { text += delta; });
             return { text, ...(yielded ? { yielded } : {}) };
           }
@@ -490,9 +488,6 @@ export class VauxrBridge {
                     replyOptions: {
                       ...replyOptions,
                       turnAdoptionLifecycle,
-                      // Live already records the actual utterance through "record".
-                      // The consultation prompt is backend-only, not another user turn.
-                      ...(collect ? { suppressNextUserMessagePersistence: true } : {}),
                       // This turn streams replies to its originating device.
                       sourceReplyDeliveryMode: "automatic",
                       onAgentRunStart: (runId) => {
