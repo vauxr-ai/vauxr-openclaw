@@ -36,16 +36,17 @@ test('peer and native wakes require separate roster verification and exact sessi
   }
 });
 
-test('unrelated, expired and retired wakes fail closed', () => {
+test('active wakes survive 178 seconds and retired wakes fail closed', () => {
   let now = 0;
   const gate = new FollowupGate(() => now);
   assert.equal(gate.open({ ...wake('manual'), inputProvenance: undefined }, DEVICE_A), undefined);
   assert.equal(gate.open({ ...wake('missing'), runId: undefined }, DEVICE_A), undefined);
   assert.equal(gate.open({ ...wake('exec'), inputProvenance: { kind: 'internal_system', sourceTool: 'exec' } }, DEVICE_A), undefined);
   assert.equal(gate.open(wake('expires'), DEVICE_A), DEVICE_A);
-  now += 90_000;
-  assert.equal(gate.verify(A, 'expires'), false);
-  assert.equal(gate.claim(A, DEVICE_A, 'late'), undefined);
+  now += 178_000;
+  assert.equal(gate.verify(A, 'expires'), true);
+  assert.equal(gate.claim(A, DEVICE_A, 'late')?.text, 'late');
+  assert.equal(gate.claim(A, DEVICE_A, 'again'), undefined);
   assert.equal(gate.open(wake('expires'), DEVICE_A), undefined);
   gate.close('expires');
   assert.equal(gate.open(wake('fresh'), DEVICE_A), DEVICE_A);
@@ -55,6 +56,22 @@ test('unrelated, expired and retired wakes fail closed', () => {
   gate.close('fresh');
   now += 30 * 60_000;
   assert.equal(gate.open(wake('far-later'), DEVICE_A), DEVICE_A);
+});
+
+
+test('run end, new voice turn and disconnect revoke immediately', () => {
+  for (const [run, retire] of [
+    ['ended', gate => gate.close('ended')],
+    ['new-turn', gate => gate.revoke(A)],
+    ['disconnect', gate => gate.clear()],
+  ]) {
+    const gate = new FollowupGate();
+    assert.equal(gate.open(wake(run), DEVICE_A), DEVICE_A);
+    assert.equal(gate.verify(A, run), true);
+    retire(gate);
+    assert.equal(gate.claim(A, DEVICE_A, 'too late'), undefined);
+    assert.equal(gate.verify(A, run), false);
+  }
 });
 
 for (const endOrder of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
@@ -69,7 +86,7 @@ for (const endOrder of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
     assert.equal(gate.open(wake('independent', 'sessions_send', B), DEVICE_B), DEVICE_B);
     assert.equal(gate.verify(B, 'independent'), true);
     assert.equal(gate.claim(B, DEVICE_B, 'independent')?.text, 'independent');
-    // Expiring both the window and replay TTL must not end an active run.
+    // Expiring replay TTL must not end an active run.
     now += 16 * 60_000;
     for (const [i, run] of [...endOrder].entries()) {
       for (const id of 'abc') {

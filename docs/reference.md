@@ -86,7 +86,8 @@ Resolution is not permission to speak.
 
 With conversation hooks enabled, trusted inter-session provenance
 (`sessions_send`, `subagent_announce`, or `subagent_settle`) can open a
-90-second send window in the receiving device session. The explicit message
+send window for the duration of the receiving run. Run completion, a new voice turn,
+or socket disconnect revokes the window. The explicit message
 must come from that session and name the same device. The plugin checks the
 authenticated roster without requiring a prior voice turn, and refuses
 detached delivery while that device has an active turn. The server still checks

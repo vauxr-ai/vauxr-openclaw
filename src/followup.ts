@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
 const REPLAY_TTL_MS = 15 * 60_000;
-const WAKE_TTL_MS = 90_000;
 const MAX_WAKE_IDS = 1024;
 const MAX_TEXT_LENGTH = 4096;
 
-interface Wake { deviceId: string; runId: string; key: string; expiresAt: number; claimed: boolean; verified: boolean }
+interface Wake { deviceId: string; runId: string; key: string; claimed: boolean; verified: boolean }
 interface WakeContext {
   sessionKey?: string;
   runId?: string;
@@ -50,8 +49,8 @@ export class FollowupGate {
         [ctx.chatId, ctx.channelId].some(target => target && target !== deviceId && target !== sessionKey)) return;
     this.active.set(sessionKey, new Set([runId]));
     const key = createHash("sha256").update(JSON.stringify(["vauxr-followup", sessionKey, deviceId, runId])).digest("hex");
-    this.windows.set(sessionKey, { deviceId, runId, key,
-      expiresAt: this.now() + WAKE_TTL_MS, claimed: false, verified: false });
+    // Authority follows the host run; lifecycle events revoke it immediately.
+    this.windows.set(sessionKey, { deviceId, runId, key, claimed: false, verified: false });
     return deviceId;
   }
 
@@ -97,7 +96,6 @@ export class FollowupGate {
 
   private sweep(): void {
     const now = this.now();
-    for (const [session, wake] of this.windows) if (wake.expiresAt <= now) this.windows.delete(session);
     for (const [run, ttl] of this.seen) if (ttl <= now) this.seen.delete(run);
   }
 }
