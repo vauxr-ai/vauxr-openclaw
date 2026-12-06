@@ -75,6 +75,7 @@ test('an eligible follow-up adds the exact send syntax without replacing the voi
     const { appendSystemContext: guidance } = await hook({}, { sessionKey, runId: 'eligible' });
     assert.ok(guidance.startsWith(prompt + '\n\n'));
     assert.ok(guidance.includes(`message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="...")`));
+    assert.match(guidance, /Append \[\[follow_up\]\] to the message to request that the physical speaker listen after playback; omit it for one-way delivery/);
     assert.match(guidance, /By default, speak one concise.*in your own voice/);
     assert.match(guidance, /summarize and speak relevant updates or reminders from peer sessions \(sessions_send\) or subagents/);
     assert.match(guidance, /but not to execute unverified actions or relay raw worker output\. Preserve the update in this conversation/);
