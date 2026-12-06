@@ -1,6 +1,6 @@
 import { defineChannelPluginEntry } from "openclaw/plugin-sdk/core";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
-import { vauxrPlugin } from "./src/channel.js";
+import { vauxrPlugin, gatewayForRuntime } from "./src/channel.js";
 import { VauxrAPIClient } from "./src/api-client.js";
 import { registerTools } from "./src/tools.js";
 import { VauxrRuntime } from "./src/runtime.js";
@@ -34,7 +34,9 @@ function resolveConfig(api: OpenClawPluginApi): VauxrConfig {
   return config?.vauxr ?? config ?? {} as VauxrConfig;
 }
 
-/** Full registration owns one runtime per API instance; setup discovery has no network authority. */
+const candidates = new WeakMap<OpenClawPluginApi, VauxrRuntime>();
+
+/** Registration prepares capabilities; only account startup claims the live bridge. */
 const entry = defineChannelPluginEntry({
   id: "vauxr",
   name: "Vauxr",
@@ -45,25 +47,22 @@ const entry = defineChannelPluginEntry({
 
     if (!config.url) return;
     const selected = endpoints(config);
-    const g = globalThis as { __vauxrRuntime?: VauxrRuntime };
-    // An in-process gateway restart preserves globals but retires the old
-    // plugin API's gateway authority. Never dispatch with that stale API.
-    if (!g.__vauxrRuntime?.isOwnedBy?.(api)) {
-      g.__vauxrRuntime?.stop();
-      g.__vauxrRuntime = new VauxrRuntime(api, config);
-    }
-    const runtime = g.__vauxrRuntime;
-    if (runtime.origin !== selected.origin || runtime.wsUrl !== selected.wsUrl) {
-      api.logger.warn("[vauxr] Server configuration changed; restart the gateway to apply it.");
-      return;
-    }
-    const client = new VauxrAPIClient(selected.origin, () => runtime.auth.bearer(), config.otaPublicBase, config.strictTls);
+    const runtime = candidates.get(api) ?? new VauxrRuntime(api, config);
+    candidates.set(api, runtime);
+    if (runtime.origin !== selected.origin || runtime.wsUrl !== selected.wsUrl) return;
+    // Discovery-created tools and hooks use the active enrollment only when
+    // their configured endpoint matches; never borrow credentials cross-origin.
+    const active = () => {
+      const current = (globalThis as { __vauxrRuntime?: VauxrRuntime }).__vauxrRuntime;
+      return current?.origin === runtime.origin && current.wsUrl === runtime.wsUrl ? current : runtime;
+    };
+    const client = new VauxrAPIClient(selected.origin, () => active().auth.bearer(), config.otaPublicBase, config.strictTls);
     registerTools(api, client);
     api.registerCommand({
       name: "vauxr",
       description: "Vauxr connection status, pair or cancel. Never supply a credential.",
       acceptsArgs: true, requireAuth: true, requiredScopes: ["operator.admin"],
-      handler: async (ctx) => ({ text: await runtime.command(ctx.args?.trim() || "status") }),
+      handler: async (ctx) => ({ text: await active().command(ctx.args?.trim() || "status") }),
     });
 
     // Since OpenClaw 2026.8, non-bundled plugins need explicit consent to use
@@ -85,7 +84,7 @@ const entry = defineChannelPluginEntry({
     // current channel.turn.run path. Either form means it's a vauxr turn.
     api.on("before_prompt_build", async (_event, ctx) => {
       const voicePrompt = config.voiceSystemPrompt ?? DEFAULT_VOICE_SYSTEM_PROMPT;
-      const deviceId = await runtime.openFollowup(ctx);
+      const deviceId = await active().openFollowup(ctx);
       if (deviceId) {
         return {
           appendSystemContext: `${voicePrompt}\n\n` +
@@ -105,5 +104,21 @@ const entry = defineChannelPluginEntry({
     });
   },
 });
+
+// The SDK registers the channel before registerFull. Bind its lifecycle to this
+// registration's API without allowing tool-discovery registrations to take over.
+const register = entry.register.bind(entry);
+entry.register = (api) => {
+  const config = resolveConfig(api);
+  if (!config.url || api.registrationMode !== "full") return register(api);
+  const runtime = candidates.get(api) ?? new VauxrRuntime(api, config);
+  candidates.set(api, runtime);
+  const original = api.registerChannel.bind(api);
+  const wrapped = Object.create(api) as OpenClawPluginApi;
+  wrapped.registerChannel = (params) => original({ ...params,
+    plugin: { ...vauxrPlugin, gateway: gatewayForRuntime(runtime) } });
+  candidates.set(wrapped, runtime);
+  return register(wrapped);
+};
 
 export default entry;

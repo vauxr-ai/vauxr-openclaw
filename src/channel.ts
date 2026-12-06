@@ -116,11 +116,16 @@ vauxrPlugin.messaging = {
 
 // Configuration presence and authenticated connectivity are distinct.
 vauxrPlugin.config.isConfigured = (_account: unknown, cfg: OpenClawConfig) => Boolean(resolveSection(cfg)?.url);
-vauxrPlugin.gateway = {
+export function gatewayForRuntime(owned?: import("./runtime.js").VauxrRuntime): NonNullable<typeof vauxrPlugin.gateway> {
+ return {
   startAccount: async (ctx) => {
     if (ctx.abortSignal.aborted) return;
-    const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
+    const g = globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime };
+    const runtime = owned ?? g.__vauxrRuntime;
     if (!runtime) { ctx.setStatus({ accountId: ctx.accountId, running: false, connected: false, lastError: "Vauxr runtime unavailable" }); return; }
+    // Account startup, not registration, transfers bridge ownership. A late
+    // abort from the previous account must never retire its replacement.
+    if (g.__vauxrRuntime !== runtime) { g.__vauxrRuntime?.stop(); g.__vauxrRuntime = runtime; }
     const update = () => {
       const status = runtime.auth.status();
       ctx.setStatus({ accountId: ctx.accountId, running: true, connected: status.state === 'connected',
@@ -134,11 +139,15 @@ vauxrPlugin.gateway = {
         ctx.abortSignal.addEventListener('abort', () => resolve(), { once: true });
       });
     } finally {
-      runtime.stop(); runtime.auth.onStatus = undefined;
+      if (g.__vauxrRuntime === runtime && runtime.auth.onStatus === update) {
+        runtime.stop(); runtime.auth.onStatus = undefined; delete g.__vauxrRuntime;
+      }
       ctx.setStatus({ accountId: ctx.accountId, running: false, connected: false });
     }
   },
-};
+ };
+}
+vauxrPlugin.gateway = gatewayForRuntime();
 
 interface VauxrSection {
   url?: string;
