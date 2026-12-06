@@ -32,6 +32,7 @@ path derivation and durability are documented in [auth lifecycle](auth-lifecycle
 
 | Tool | Inputs / effects |
 | --- | --- |
+| `vauxr_context_action` | Physical Live voice only: `op: voice_end` or `op: voice_follow_up` with integer `seconds` (1–8). Applies after speech and outstanding backend work; does not cancel external work or override mute. |
 | `vauxr_devices` | Empty object; text list and projected `details.devices`, not raw server objects. |
 | `vauxr_announce` | `device_id`, plain-speech `text`; submits server TTS announcement. |
 | `vauxr_control` | `device_id`, `command`; volume finite 0–100 for `set_volume`, boolean `enabled` for `set_barge_in`; `mute`, `unmute`, `reboot` need no extra params. |
@@ -54,6 +55,10 @@ IDs. Standard input is `agent.transcript` with `deviceId`, `text`, optional
 `deviceDisplayName`. Output `agent.response.delta/end/error` carries `deviceId`
 and wire `runId`; delta has `text`, error has `message`. Display names are trimmed,
 max 128 characters, with control/bidi/invisible characters rejected.
+For compatibility, voice controls still travel as `agent.ui.action` with
+`deviceId`, `requestId`, and the voice-only `action` object. A matching
+`agent.ui.result` accepts or rejects the request; it does not confirm that
+listening has changed. The plugin no longer exposes browser companion tools.
 
 Realtime input `agent.realtime.request` carries `deviceId`, `requestId`, `session`,
 `operation`, optional `payload`. Result `agent.realtime.result` echoes device and
@@ -62,8 +67,8 @@ request IDs with `result` or a bounded `error` (not raw exceptions).
 | Operation | Payload / result / limits |
 | --- | --- |
 | `bootstrap` | Returns instructions, messages, backend `sessionId`; last 24 entries, max 2000 characters each and 12000 total. Max 128 bound scopes; guard also applies to rebinding. |
-| `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count and notifies open chats for newly committed fragments only. Undelivered assistant text marked unconfirmed. |
-| `consult` | `request` string max 32000 characters; one backend turn, collected `{text}` rather than a separate voice reply; includes `yielded: true` only when the exact consult run reports a yielded end. Refuses an active turn for same device. |
+| `record` | `fragments`: max 64, each `{id,role,text,delivered?}`; ID 1–100 alphanumeric/underscore/hyphen, role user/assistant, text max 16000 characters; returns count and notifies open chats for newly committed fragments only. When delivery is unconfirmed, the assistant message carries a `senderLabel`; its text is unchanged. |
+| `consult` | `request` is the actual utterance (max 32000 characters); omit that utterance from `record` because normal backend dispatch saves it. Blank requests return empty `{text}` without dispatch. A consult collects `{text}` without a separate voice reply; includes `yielded: true` only when the exact consult run reports a yielded end. Refuses an active turn for same device. |
 | `release` | Deletes ephemeral scope, returns `{released:true}`; does not erase history. |
 
 Session tokens use 1–100 alphanumeric/underscore/hyphen characters. Deduplication

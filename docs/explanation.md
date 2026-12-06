@@ -108,8 +108,10 @@ A late completion cannot release a replacement turn.
 persists fragments without dispatching actions; stable fragment IDs make retries
 idempotent. `consult` explicitly runs a backend action and memoizes its promise by
 request identity. Consult does not hold the recording tail, so new fragments can
-be saved while tools run. A consult collects backend text without a separate
-spoken reply and can report that its exact backend run yielded. The later
+be saved while tools run. The server leaves the utterance that triggered the
+consult out of `record`: OpenClaw saves it through normal inbound dispatch,
+without adding a synthetic prompt or speaking a separate reply. A consult can
+report that its exact backend run yielded. The later
 completion needs its own verified wake if it is to speak.
 
 Newly committed fragments notify open Control UI chats. Idempotent retries
@@ -118,7 +120,7 @@ do not re-announce fragments; a refresh failure does not undo the saved history.
 
 This separation avoids treating every spoken fragment as a fresh backend request.
 It does not guarantee audio consumption: `delivered` is a peer assertion and
-unconfirmed assistant output is marked in history. Memoization survives reconnect
+the assistant sender label indicates unconfirmed delivery without changing the transcript text. Memoization survives reconnect
 and includes failures, but retention is currently bounded only by bridge-lifetime
 capacity guards. Reconnect is not a capacity reset despite internal error wording;
 see [known findings](maintainer-review.md#findings-requiring-follow-up) for this and
