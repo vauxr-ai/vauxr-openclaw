@@ -34,6 +34,8 @@ test('entry introspection registers safe commands/tools, preserves custom voice 
   const api = { config: cfg, pluginConfig: {}, registrationMode: 'full', logger: { warn() {}, info() {} },
     registerChannel() {}, registerTool(tool) { tools.push(tool); }, registerCommand(command) { commands.push(command); },
     on(name, callback) { hooks.push({name,callback}); }, runtime: { state: { resolveStateDir() { return directory; } } } };
+  const channels = [];
+  api.registerChannel = ({ plugin }) => channels.push(plugin);
   await entry.register(api);
   assert.equal(existsSync(directory), false);
   assert.deepEqual(cfg, original);
@@ -60,11 +62,14 @@ test('an eligible follow-up adds the exact send syntax without replacing the voi
     const cfg = config();
     if (!customized) delete cfg.channels.vauxr.voiceSystemPrompt;
     let hook;
-    await entry.register({ config: cfg, registrationMode: 'full', logger: { warn() {} },
+    const fixture = { config: cfg, registrationMode: 'full', logger: { warn() {} },
       registerChannel() {}, registerTool() {}, registerCommand() {},
       on(name, callback) { if (name === 'before_prompt_build') hook = callback; },
       runtime: { state: { resolveStateDir: () => '/tmp/vauxr-followup-prompt-no-io' } },
-    });
+    };
+    await entry.register(fixture);
+    const runtime = new VauxrRuntime(fixture, cfg.channels.vauxr);
+    globalThis.__vauxrRuntime = runtime;
     globalThis.__vauxrRuntime.openFollowup = async ctx => ctx.runId === 'eligible' ? deviceId : undefined;
     const prompt = customized ? 'Custom voice prompt' : DEFAULT_VOICE_SYSTEM_PROMPT;
     const { appendSystemContext: guidance } = await hook({}, { sessionKey, runId: 'eligible' });
@@ -79,30 +84,50 @@ test('an eligible follow-up adds the exact send syntax without replacing the voi
   }
 });
 
-test('new gateway registration retires the old runtime and binds dispatch to the new API', async () => {
+function apiFixture(mode = 'full') {
+  const channels = [];
+  return { channels, api: { config: config(), pluginConfig: {}, registrationMode: mode,
+    logger: { warn() {}, info() {} }, registerChannel({plugin}) { channels.push(plugin); },
+    registerTool() {}, registerCommand() {}, on() {},
+    runtime: { state: { resolveStateDir: () => '/tmp/vauxr-restart-no-io' } } } };
+}
+
+test('discovery preserves the authenticated bridge and strict target resolution; restart owns teardown', async t => {
   delete globalThis.__vauxrRuntime;
-  const api = () => ({ config: config(), pluginConfig: {}, registrationMode: 'full',
-    logger: { warn() {}, info() {} }, registerChannel() {}, registerTool() {},
-    registerCommand() {}, on() {},
-    runtime: { state: { resolveStateDir: () => '/tmp/vauxr-restart-no-io' } } });
-  const firstApi = api();
-  await entry.register(firstApi);
-  const first = globalThis.__vauxrRuntime;
-  let stopped = 0;
-  first.stop = () => { stopped++; };
-  await entry.register(firstApi);
-  assert.equal(globalThis.__vauxrRuntime, first, 'same registration retains runtime');
-  assert.equal(stopped, 0);
-  const nextApi = api();
-  await entry.register(nextApi);
-  const next = globalThis.__vauxrRuntime;
-  assert.notEqual(next, first, 'restart must not retain old gateway capability');
-  assert.equal(stopped, 1);
-  assert.equal(next.isOwnedBy(nextApi), true);
-  assert.equal(next.bridge.api, nextApi, 'voice dispatch uses current gateway API');
-  assert.equal(next.origin, first.origin, 'enrollment store binding remains stable');
-  assert.equal(next.wsUrl, first.wsUrl);
-  delete globalThis.__vauxrRuntime;
+  const first = apiFixture(); await entry.register(first.api);
+  assert.equal(globalThis.__vauxrRuntime, undefined, 'registration does not start a bridge');
+  const a = new AbortController(), b = new AbortController();
+  const start = (plugin, signal) => plugin.gateway.startAccount({ accountId: 'default', abortSignal: signal, setStatus() {} });
+  // Keep auth/socket I/O out of the fixture while exercising real resolver logic.
+  const oldStart = VauxrRuntime.prototype.start, oldStop = VauxrRuntime.prototype.stop;
+  VauxrRuntime.prototype.start = function() {};
+  let stopped = [];
+  VauxrRuntime.prototype.stop = function() { stopped.push(this); };
+  t.after(() => { VauxrRuntime.prototype.start = oldStart; VauxrRuntime.prototype.stop = oldStop; delete globalThis.__vauxrRuntime; });
+  const taskA = start(first.channels[0], a.signal);
+  const live = globalThis.__vauxrRuntime;
+  const id = 'dev_' + 'a'.repeat(64);
+  live.bridge.authenticated = true; live.bridge.ws = { readyState: 1 };
+  live.bridge.deviceRoster.listDevices = async () => [{ id, state: 'idle' }];
+  const resolve = input => vauxrPlugin.messaging.targetResolver.resolveTarget({ cfg: config(), input });
+  assert.equal((await resolve(id)).to, id);
+  const discovery = apiFixture('tool-discovery'); await entry.register(discovery.api);
+  assert.equal(globalThis.__vauxrRuntime, live);
+  assert.deepEqual(stopped, []);
+  assert.equal((await resolve(id)).to, id);
+  assert.equal(await resolve('dev_' + 'b'.repeat(64)), null);
+  const second = apiFixture(); await entry.register(second.api);
+  assert.equal(globalThis.__vauxrRuntime, live);
+  const taskB = start(second.channels[0], b.signal);
+  const replacement = globalThis.__vauxrRuntime;
+  assert.notEqual(replacement, live); assert.equal(replacement.isOwnedBy(second.api), true);
+  assert.deepEqual(stopped, [live]);
+  a.abort(); await taskA;
+  assert.equal(globalThis.__vauxrRuntime, replacement);
+  assert.deepEqual(stopped, [live]);
+  b.abort(); await taskB;
+  assert.deepEqual(stopped, [live, replacement]);
+  assert.equal(globalThis.__vauxrRuntime, undefined);
 });
 
 test('gateway publishes actual states and abort stops service without status credentials', async () => {
