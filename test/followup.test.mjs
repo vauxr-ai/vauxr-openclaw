@@ -151,6 +151,8 @@ test('A then B: only an eligible explicit send to A reaches the socket, once', a
   const { bridge, frames, emit, outbound, result } = fixture(t);
   await bridge.dispatchTranscript(DEVICE_A, 'request A');
   await bridge.dispatchTranscript(DEVICE_B, 'request B');
+  assert.deepEqual(frames.splice(0).map(({ wire }) => [wire.type, wire.deviceId]),
+    [DEVICE_A, DEVICE_B].map(deviceId => ['agent.response.end', deviceId]));
   assert.equal(await bridge.openFollowup(wake('peer')), DEVICE_A);
   emit({ runId: 'peer', stream: 'assistant', data: { text: 'not proof of finality' } });
   emit({ runId: 'peer', stream: 'assistant', data: { delta: 'raw delta' } });
@@ -179,6 +181,8 @@ test('A then B: only an eligible explicit send to A reaches the socket, once', a
 test('native wake: errors, offline and ambiguous writes never fall through or retry', async t => {
   const { bridge, frames, emit, outbound, result } = fixture(t);
   await bridge.dispatchTranscript(DEVICE_A, 'native delegation');
+  assert.deepEqual(frames.splice(0).map(({ wire }) => [wire.type, wire.deviceId]),
+    [DEVICE_A].map(deviceId => ['agent.response.end', deviceId]));
   assert.equal(await bridge.openFollowup(wake('terminal-native', 'subagent_announce')), DEVICE_A);
   emit({ runId: 'terminal-native', stream: 'lifecycle', data: { phase: 'error' } });
   await assert.rejects(outbound(), /eligible follow-up/);
@@ -340,6 +344,7 @@ test('inherited ALS uses the active turn exclusively, then admits only a verifie
     });
   };
   await bridge.dispatchTranscript(DEVICE_A, 'voice turn');
+  assert.equal(frames.splice(1, 1)[0].wire.type, 'agent.response.end');
   assert.ok(detached, 'the active assertions completed before dispatch retired');
   assert.equal(currentTurnContextState(), 'absent');
   release();

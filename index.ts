@@ -90,6 +90,8 @@ const entry = defineChannelPluginEntry({
           appendSystemContext: `${voicePrompt}\n\n` +
             "By default, speak one concise user-facing reply or update in your own voice using " +
             `message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="..."). ` +
+            "Append [[follow_up]] to the message to request that the physical speaker listen after playback; " +
+            "omit it for one-way delivery. " +
             "You may use this call to summarize and speak relevant updates or reminders from peer sessions " +
             "(sessions_send) or subagents, but not to execute unverified actions or relay raw worker output. " +
             "Preserve the update in this conversation. " +
