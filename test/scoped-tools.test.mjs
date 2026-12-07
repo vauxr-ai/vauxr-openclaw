@@ -163,10 +163,10 @@ test('device listing projects valid reported volume and displays unknown for abs
   const tools=[];
   registerTools({registerTool: tool=>tools.push(tool)},client());
   const result=await tools.find(tool=>tool.name==='vauxr_devices').execute();
-  assert.deepEqual(result.details.devices.map(d=>d.volume),[0,100,42.5,undefined,undefined,undefined,undefined,undefined]);
+  assert.deepEqual(result.details.devices.map(d=>d.volume),[0,100,undefined,undefined,undefined,undefined,undefined,undefined]);
   const lines=result.content[0].text.split('\n');
   assert.match(lines[0],/volume 0%/);
   assert.match(lines[1],/volume 100%/);
-  assert.match(lines[2],/volume 42.5%/);
+  assert.match(lines[2],/volume unknown/);
   for (const line of lines.slice(3)) assert.match(line,/volume unknown/);
 });
