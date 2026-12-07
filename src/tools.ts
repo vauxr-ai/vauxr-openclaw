@@ -10,7 +10,7 @@ function formatDeviceList(devices: Device[]): string {
       const hw = [d.platform, d.fw_version].filter(Boolean).join(" ");
       const extra = hw ? `, ${hw}` : "";
       const barge = d.config?.barge_in === false ? ", barge-in off" : "";
-      return `• ${d.name} (id: ${d.id}) — ${d.state}${extra}${barge}, last seen ${d.lastSeen}`;
+      return `• ${d.name} (id: ${d.id}) — ${d.state}${extra}${barge}, volume ${d.volume === undefined ? "unknown" : `${d.volume}%`}, last seen ${d.lastSeen}`;
     })
     .join("\n");
 }
@@ -45,7 +45,7 @@ export function registerTools(api: OpenClawPluginApi, client: VauxrAPIClient): v
       name: "vauxr_devices",
       label: "Vauxr Devices",
       description:
-        "List Vauxr voice devices currently connected to Vauxr, with their IDs, names, and connection state. Call this first if you don't know which device to target.",
+        "List Vauxr voice devices currently connected to Vauxr, with their IDs, names, connection state, and reported volume. Call this first if you don't know which device to target.",
       parameters: Type.Object({}),
       async execute() {
         const devices = await client.listDevices();

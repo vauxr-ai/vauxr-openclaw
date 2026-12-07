@@ -156,3 +156,17 @@ test('registered tools expose scoped operations and truthful pairing outcome wit
   assert.match(result.content[0].text,/must finish enrollment/);
   assert.ok(!JSON.stringify(result).includes('0123'));
 });
+
+test('device listing projects valid reported volume and displays unknown for absent or invalid values', async t=>{
+  const values=[0,100,42.5,undefined,null,-1,101,'50'];
+  await fake(t,()=>values.map((volume,i)=>({id:`dev-${i}`,name:`Device ${i}`,state:'idle',lastSeen:'today',volume})));
+  const tools=[];
+  registerTools({registerTool: tool=>tools.push(tool)},client());
+  const result=await tools.find(tool=>tool.name==='vauxr_devices').execute();
+  assert.deepEqual(result.details.devices.map(d=>d.volume),[0,100,42.5,undefined,undefined,undefined,undefined,undefined]);
+  const lines=result.content[0].text.split('\n');
+  assert.match(lines[0],/volume 0%/);
+  assert.match(lines[1],/volume 100%/);
+  assert.match(lines[2],/volume 42.5%/);
+  for (const line of lines.slice(3)) assert.match(line,/volume unknown/);
+});
