@@ -55,6 +55,7 @@ interface ActiveVauxrTurn {
   consultRunId?: string;
   yielded?: true;
   error?: boolean;
+  terminalSent?: true;
   outboundSequence: number;
   spokenPreambleItems?: Set<string>;
 }
@@ -513,12 +514,7 @@ export class VauxrBridge {
                 this.api.logger.warn(
                   "[vauxr-bridge] Dispatch skipped",
                 );
-                this.send({
-                  type: "agent.response.error",
-                  deviceId,
-                  runId: protocolRunId,
-                  message: "Dispatch skipped",
-                });
+                this.finishVoiceTurn(activeTurn, "Dispatch skipped");
               },
             },
           }),
@@ -526,27 +522,19 @@ export class VauxrBridge {
       });
       if (rejectedDeferral && this.ownsTurn(activeTurn)) {
         if (collect) throw new Error("Backend session is busy");
-        this.send({
-          type: "agent.response.error",
-          deviceId,
-          runId: protocolRunId,
-          message: "Voice session is busy",
-        });
+        this.finishVoiceTurn(activeTurn, "Voice session is busy");
       }
       if (collect && activeTurn.error) throw new Error("Backend consultation failed");
       if (collect && this.ownsTurn(activeTurn)) return activeTurn.yielded;
+      // A parked inbound can settle without dispatch or lifecycle callbacks.
+      // End the device's turn without reporting an error that did not occur.
+      this.finishVoiceTurn(activeTurn);
     } catch (err) {
       this.api.logger.warn(
         "[vauxr-bridge] Transcript dispatch failed",
       );
       if (collect) throw err;
-      if (!this.ownsTurn(activeTurn)) return;
-      this.send({
-        type: "agent.response.error",
-        deviceId,
-        runId: protocolRunId,
-        message: "Transcript dispatch failed",
-      });
+      this.finishVoiceTurn(activeTurn, "Transcript dispatch failed");
     } finally {
       // Inbound dispatch has finished and deferred custody was disallowed.
       // An unresolved retired dispatch can finish after a replacement starts;
@@ -645,27 +633,15 @@ export class VauxrBridge {
         this.send({ type: "agent.response.delta", deviceId, runId, text: buffered });
       }
 
-      // Signal end-of-turn to vauxr-ws so TTS finalizes. dispatchTranscript's
-      // finally clears activeRuns once channel.turn.run returns; we don't
-      // clean up here to avoid racing that path.
       if (event.stream === "lifecycle" && event.data["phase"] === "end") {
-        this.send({
-          type: "agent.response.end",
-          deviceId,
-          runId,
-        });
+        this.finishVoiceTurn(active);
       }
 
       if (event.stream === "error") {
         this.api.logger.warn(
           "[vauxr-bridge] Agent error",
         );
-        this.send({
-          type: "agent.response.error",
-          deviceId,
-          runId,
-          message: "Agent error",
-        });
+        this.finishVoiceTurn(active, "Agent error");
       }
     });
   }
@@ -760,6 +736,16 @@ export class VauxrBridge {
       text,
     });
     return messageId;
+  }
+
+  private finishVoiceTurn(turn: ActiveVauxrTurn, errorMessage?: string): void {
+    // Lifecycle, skip, and dispatch settlement can all close the same turn.
+    if (turn.collect || turn.terminalSent || !this.ownsTurn(turn)) return;
+    turn.terminalSent = true;
+    const { deviceId, protocolRunId: runId } = turn;
+    this.send(errorMessage === undefined
+      ? { type: "agent.response.end", deviceId, runId }
+      : { type: "agent.response.error", deviceId, runId, message: errorMessage });
   }
 
   // Drop output from retired protocol runs, even if an old SDK operation finishes

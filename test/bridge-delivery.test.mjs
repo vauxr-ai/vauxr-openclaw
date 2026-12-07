@@ -232,3 +232,66 @@ test('busy voice turn refuses both OpenClaw queue and steering custody before ei
   assert.equal(bridge.activeRuns.size, 0);
   assert.equal(bridge.runIdToTurn.size, 0);
 });
+
+for (const [scenario, expected] of [
+  ['silent settlement', ['agent.response.end', undefined]],
+  ['lifecycle end', ['agent.response.end', undefined]],
+  ['agent error then lifecycle end', ['agent.response.error', 'Agent error']],
+  ['skipped then rejected', ['agent.response.error', 'Dispatch skipped']],
+  ['rejected', ['agent.response.error', 'Transcript dispatch failed']],
+  ['silent consultation', undefined],
+]) {
+  test(`transcript terminal delivery: ${scenario}`, async () => {
+    const sent = [];
+    let emit, protocolRunId;
+    const failure = new Error('dispatch failed');
+    const api = {
+      config: { agents: { list: [{ id: 'assistant' }] } },
+      logger: { info() {}, warn() {} },
+      runtime: {
+        events: { onAgentEvent(callback) { emit = callback; return () => {}; } },
+        channel: {
+          session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+          inbound: { async run({ adapter }) {
+            protocolRunId = bridge.activeRuns.get('device-1').protocolRunId;
+            const turn = adapter.resolveTurn();
+            // A parked inbound can settle without dispatch or any callbacks.
+            if (scenario.startsWith('silent')) return;
+            if (scenario === 'skipped then rejected') {
+              turn.runDispatchLifecycle.onDispatchSkipped();
+              throw failure;
+            }
+            if (scenario === 'rejected') throw failure;
+            await turn.runDispatch();
+          } },
+          reply: {
+            withReplyDispatcher: ({ run }) => run(),
+            createReplyDispatcherWithTyping: () => ({ dispatcher: {} }),
+            async dispatchReplyFromConfig({ replyOptions }) {
+              const runId = 'voice-run';
+              replyOptions.onAgentRunStart(runId);
+              if (scenario === 'agent error then lifecycle end') {
+                emit({ runId, stream: 'error', data: {} });
+              }
+              emit({ runId, stream: 'lifecycle', data: { phase: 'end' } });
+            },
+          },
+        },
+      },
+    };
+    const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+    bridge.subscribeAgentEvents();
+    bridge.authenticated = true;
+    bridge.ws = { readyState: 1, send(frame) { sent.push(JSON.parse(frame)); } };
+
+    const collect = scenario === 'silent consultation' ? () => assert.fail('Unexpected text') : undefined;
+    assert.equal(await bridge.dispatchTranscript('device-1', 'test', undefined, collect), undefined);
+    assert.ok(protocolRunId);
+    assert.deepEqual(sent, expected ? [{
+      type: expected[0], deviceId: 'device-1', runId: protocolRunId,
+      ...(expected[1] ? { message: expected[1] } : {}),
+    }] : []);
+    assert.equal(bridge.activeRuns.size, 0);
+    assert.equal(bridge.runIdToTurn.size, 0);
+  });
+}
