@@ -5,6 +5,7 @@ export interface Device {
   name: string;
   state: "idle" | "listening" | "processing" | "speaking" | "offline";
   lastSeen: string;
+  volume?: number;
   platform?: string;
   fw_version?: string;
   config?: { name?: string; follow_up_mode?: string; barge_in?: boolean };
@@ -64,6 +65,7 @@ export class VauxrAPIClient {
       const row = object(value);
       if (!["idle", "listening", "processing", "speaking", "offline"].includes(row.state as string)) throw new Error("Invalid Vauxr response");
       const result: Device = { id: string(row.id), name: string(row.name), state: row.state as Device["state"], lastSeen: string(row.lastSeen) };
+      if (typeof row.volume === "number" && Number.isInteger(row.volume) && row.volume >= 0 && row.volume <= 100) result.volume = row.volume;
       if (row.platform !== undefined) result.platform = string(row.platform);
       if (row.fw_version !== undefined) result.fw_version = string(row.fw_version);
       if (row.config) {

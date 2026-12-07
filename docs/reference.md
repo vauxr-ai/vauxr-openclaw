@@ -33,7 +33,7 @@ path derivation and durability are documented in [auth lifecycle](auth-lifecycle
 | Tool | Inputs / effects |
 | --- | --- |
 | `vauxr_context_action` | Physical Live voice only: `op: voice_end` or `op: voice_follow_up` with integer `seconds` (1–8). Applies after speech and outstanding backend work; does not cancel external work or override mute. |
-| `vauxr_devices` | Empty object; text list and projected `details.devices`, not raw server objects. |
+| `vauxr_devices` | Empty object; text list and projected `details.devices`, not raw server objects. Optional server-reported `volume` is shown as 0–100%; absent or invalid values are unknown. |
 | `vauxr_announce` | `device_id`, plain-speech `text`; submits server TTS announcement. |
 | `vauxr_control` | `device_id`, `command`; volume finite 0–100 for `set_volume`, boolean `enabled` for `set_barge_in`; `mute`, `unmute`, `reboot` need no extra params. |
 | `vauxr_control` OTA | `command: ota`; `firmware_filename` (existing `.bin`) and `url` mutually exclusive. Otherwise uses `otaPublicBase`. Filename route mints an internal same-origin capability, reported lifetime 1–120 seconds, never returned to caller. No firmware publication. |
