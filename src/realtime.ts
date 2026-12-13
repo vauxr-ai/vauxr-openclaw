@@ -29,24 +29,18 @@ export class RealtimeConversations {
   /** Bind an ephemeral media token to existing device history and return bounded
    * context (last 24 entries, 2000 chars each, 12000 total), not a backend run.
    * The 128-scope guard applies even when rebinding an existing token. */
-  async bootstrap(
-    deviceId: string,
-    session: string,
-    displayName?: unknown,
-    route?: { sessionKey?: string; agentId?: string },
-  ) {
+  async bootstrap(deviceId: string, session: string, displayName?: unknown, speakerContext?: string) {
     if (this.sessions.size >= 128) throw new Error("Too many realtime sessions; reconnect the integration");
-    const targetAgentId = route?.agentId ?? this.agentId;
-    const ctx = voiceContext(targetAgentId, deviceId, displayName, route?.sessionKey);
+    const ctx = voiceContext(this.agentId, deviceId, displayName);
     const sessionKey = ctx.SessionKey!;
-    const storePath = resolveStorePath(this.config.session?.store, { agentId: targetAgentId });
+    const storePath = resolveStorePath(this.config.session?.store, { agentId: this.agentId });
     let row = getSessionEntry({ storePath, sessionKey });
     if (!row?.sessionId) {
       await upsertSessionEntry({ storePath, sessionKey, entry: { sessionId: randomUUID(), updatedAt: Date.now() } });
       row = getSessionEntry({ storePath, sessionKey });
     }
     if (!row?.sessionId) throw new Error("Backend session could not be created");
-    const scope = { agentId: targetAgentId, sessionKey, sessionId: row.sessionId, storePath };
+    const scope = { agentId: this.agentId, sessionKey, sessionId: row.sessionId, storePath };
     await recordSessionMetaFromInbound({ storePath, sessionKey, ctx, createIfMissing: false });
     this.sessions.set(`${deviceId}:${session}`, scope);
     const instructions = await resolveRealtimeBootstrapContextInstructions({ config: this.config, ...scope });
@@ -66,7 +60,8 @@ export class RealtimeConversations {
       budget -= content.length;
       if (!budget) break;
     }
-    return { instructions: instructions ?? "", messages, sessionId: scope.sessionId };
+    const combinedInstructions = [instructions, speakerContext].filter(Boolean).join("\n\n");
+    return { instructions: combinedInstructions, messages, sessionId: scope.sessionId };
   }
 
   /** Refuse stale session IDs after a backend reset instead of writing old history. */
@@ -104,7 +99,7 @@ export class RealtimeConversations {
       } };
     });
     await recordSessionMetaFromInbound({ ...scope,
-      ctx: voiceContext(scope.agentId, deviceId, displayName, scope.sessionKey), createIfMissing: false });
+      ctx: voiceContext(this.agentId, deviceId, displayName), createIfMissing: false });
     const receipts: AppendReceipt[] = await appendSessionTranscriptMessagesByIdentity({
       ...scope, config: this.config, messages,
     });

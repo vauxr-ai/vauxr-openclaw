@@ -78,36 +78,6 @@ For spoken updates from another session or a subagent, see
 An authenticated connection and a valid device target do not by themselves
 authorize speech.
 
-## Human / speaker identity routing
-
-When Vauxr attaches speaker identification metadata (`human` and `active_humans`) to `agent.transcript` or `agent.realtime.request` turns, the plugin consumes that metadata (including sticky speaker holds) and can optionally route recognized humans to configured direct OpenClaw sessions via `channels.vauxr.routing`:
-
-```json
-{
-  "channels": {
-    "vauxr": {
-      "url": "http://vauxr.local:8765",
-      "targetAgent": "assistant",
-      "routing": {
-        "guestSessionKey": "agent:assistant:direct:guest",
-        "humans": {
-          "human_owner_id": {
-            "sessionKey": "agent:assistant:main",
-            "userId": "owner",
-            "role": "owner",
-            "match": ["Owner"]
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-- **Fail-closed privacy guard:** When `routing.humans` is configured, an `"unknown"`, missing, or unmatched speaker **never** enters a configured owner or member session. Turns fail closed to `routing.guestSessionKey` (if configured as a valid direct session) or to the canonical per-device session (`agent:<agentId>:vauxr:<deviceId>`).
-- **Direct sessions only:** Group chats, broadcast channels, and non-direct session keys in `routing.humans` or `routing.guestSessionKey` are rejected and fail closed.
-- **Voice-friendly shared text sessions:** When a voice turn routes into a non-`vauxr:` direct text session, the `before_prompt_build` hook appends concise plain-speech guidance and advisory speaker metadata for that active voice turn only, leaving ordinary text turns in that session unchanged.
-
 ## Recovery and migration
 
 Back up existing configuration and private state consistently before upgrading. Preserve voice prompts, agent routing, per-sender tool choices, speech providers and device settings. Remove obsolete `token` fields from Vauxr plugin/channel configuration; never replace them with an owner token. Restart with the compatible server/plugin releases, approve fresh integration enrollment, select the active channel and verify voice and device tools. Re-pair firmware using its documented physical procedure. Rollback must restore a mutually compatible server/plugin/firmware set and consistent private state; restoring old credentials is not a revocation-safe compatibility mode.

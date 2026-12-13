@@ -52,7 +52,7 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
           voiceSystemPrompt: DEFAULT_VOICE_SYSTEM_PROMPT,
           ...((channels.vauxr ?? {}) as Record<string, unknown>),
           ...Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([key]) =>
-            ['url', 'httpUrl', 'strictTls', 'voiceSystemPrompt', 'otaPublicBase', 'alsoAllow', 'targetAgent', 'routing'].includes(key))),
+            ['url', 'httpUrl', 'strictTls', 'voiceSystemPrompt', 'otaPublicBase', 'alsoAllow', 'targetAgent'].includes(key))),
         } as Record<string, unknown>;
         delete merged.token; // Remove obsolete shared credentials, preserving unrelated settings.
         channels.vauxr = merged;

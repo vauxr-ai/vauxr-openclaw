@@ -5,8 +5,8 @@ import { VauxrAPIClient } from "./src/api-client.js";
 import { registerTools } from "./src/tools.js";
 import { VauxrRuntime } from "./src/runtime.js";
 import { endpoints } from "./src/transport.js";
-import { DEFAULT_VOICE_SYSTEM_PROMPT, SHARED_TEXT_SESSION_VOICE_PROMPT } from "./src/defaults.js";
-import { formatHumanPromptContext, type VauxrHumanRoutingConfig } from "./src/human-routing.js";
+import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./src/defaults.js";
+import { formatHumanPromptContext } from "./src/human-identity.js";
 
 interface VauxrConfig {
   url: string;
@@ -14,7 +14,6 @@ interface VauxrConfig {
   strictTls?: boolean;
   voiceSystemPrompt?: string;
   otaPublicBase?: string;
-  routing?: VauxrHumanRoutingConfig;
 }
 
 function hasConversationAccess(api: OpenClawPluginApi): boolean {
@@ -101,17 +100,8 @@ const entry = defineChannelPluginEntry({
             "Stay silent only if there is genuinely nothing to communicate.",
         };
       }
-      const activeVoice = ctx.sessionKey ? active().activeVoiceTurnForSession(ctx.sessionKey) : undefined;
-      const speakerContext = formatHumanPromptContext(activeVoice?.humanContext, {
-        userId: activeVoice?.mappedUserId,
-        role: activeVoice?.mappedRole,
-      });
-      if (activeVoice?.isSharedTextSession) {
-        const parts = [voicePrompt, SHARED_TEXT_SESSION_VOICE_PROMPT];
-        if (speakerContext) parts.push(speakerContext);
-        return { appendSystemContext: parts.join("\n\n") };
-      }
-      if (activeVoice || (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey))) {
+      if (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey)) {
+        const speakerContext = formatHumanPromptContext(active().activeHumanContextForSession(ctx.sessionKey));
         return {
           appendSystemContext: speakerContext ? `${voicePrompt}\n\n${speakerContext}` : voicePrompt,
         };

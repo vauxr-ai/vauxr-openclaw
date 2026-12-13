@@ -1,7 +1,7 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { VauxrAuth } from './auth.js';
-import { VauxrBridge, type ActiveVoiceTurnSessionInfo } from './bridge.js';
-import type { VauxrHumanRoutingConfig } from './human-routing.js';
+import { VauxrBridge } from './bridge.js';
+import type { TurnHumanContext } from './human-identity.js';
 import { createProtectedStore } from './secret-store.js';
 import { endpoints, VauxrError } from './transport.js';
 
@@ -15,7 +15,7 @@ export class VauxrRuntime {
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
   private failures = 0;
-  constructor(private readonly api: OpenClawPluginApi, config: { url: string; httpUrl?: string; strictTls?: boolean; routing?: VauxrHumanRoutingConfig }) {
+  constructor(private readonly api: OpenClawPluginApi, config: { url: string; httpUrl?: string; strictTls?: boolean }) {
     const selected = endpoints(config);
     this.origin = selected.origin; this.wsUrl = selected.wsUrl;
     this.auth = new VauxrAuth(this.origin, this.wsUrl,
@@ -32,8 +32,8 @@ export class VauxrRuntime {
   deliverFollowup(sessionKey: string | undefined, deviceId: string, text: string): Promise<string> {
     return this.bridge.deliverFollowup(sessionKey, deviceId, text);
   }
-  activeVoiceTurnForSession(sessionKey: string): ActiveVoiceTurnSessionInfo | undefined {
-    return this.bridge.activeVoiceTurnForSession(sessionKey);
+  activeHumanContextForSession(sessionKey: string): TurnHumanContext | undefined {
+    return this.bridge.activeHumanContextForSession(sessionKey);
   }
   start() {
     // OpenClaw's health monitor can invoke startAccount after a bridge-level

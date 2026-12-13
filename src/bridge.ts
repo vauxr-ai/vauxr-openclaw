@@ -1,11 +1,5 @@
 import { deviceIdFromVoiceSession, isCanonicalDeviceId, voiceContext } from "./voice_context.js";
-import {
-  parseTurnHumanContext,
-  resolveHumanTurnRoute,
-  type HumanRole,
-  type TurnHumanContext,
-  type VauxrHumanRoutingConfig,
-} from "./human-routing.js";
+import { formatHumanPromptContext, parseTurnHumanContext, type TurnHumanContext } from "./human-identity.js";
 import { RealtimeConversations } from "./realtime.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocket from "ws";
@@ -31,7 +25,7 @@ interface VauxrInboundFrame {
   name?: string;
   // Optional server-stored display metadata; never an identity or routing key.
   deviceDisplayName?: unknown;
-  // Optional Vauxr human identification metadata on turn frames.
+  // Optional Vauxr speaker identification metadata on turn frames.
   human?: unknown;
   active_humans?: unknown;
   code?: string;
@@ -56,24 +50,12 @@ interface VauxrBridgeConfig {
   httpUrl?: string;
   strictTls?: boolean;
   voiceSystemPrompt?: string;
-  routing?: VauxrHumanRoutingConfig;
-}
-
-export interface ActiveVoiceTurnSessionInfo {
-  deviceId: string;
-  isSharedTextSession: boolean;
-  humanContext?: TurnHumanContext;
-  mappedUserId?: string;
-  mappedRole?: HumanRole;
 }
 
 interface ActiveVauxrTurn {
   deviceId: string;
   sessionKey: string;
-  isSharedTextSession: boolean;
   humanContext?: TurnHumanContext;
-  mappedUserId?: string;
-  mappedRole?: HumanRole;
   protocolRunId: string;
   collect?: (text: string) => void;
   consultRunId?: string;
@@ -373,21 +355,16 @@ export class VauxrBridge {
         if (this.realtimeRequests.size >= 4096) throw new Error("Realtime request capacity reached; reconnect integration");
         const previous = this.realtimeTails.get(deviceId) ?? Promise.resolve();
         work = previous.catch(() => undefined).then(async () => {
-          const defaultAgentId = resolveTargetAgentId(this.api.config);
-          this.conversations ??= new RealtimeConversations(this.api.config, defaultAgentId,
+          this.conversations ??= new RealtimeConversations(this.api.config, resolveTargetAgentId(this.api.config),
             message => this.api.logger.warn(message));
           const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
           if (operation === "bootstrap") {
-            const route = resolveHumanTurnRoute({
-              agentId: defaultAgentId,
+            return this.conversations.bootstrap(
               deviceId,
-              routing: this.config.routing,
-              humanContext,
-            });
-            return this.conversations.bootstrap(deviceId, session, frame.deviceDisplayName, {
-              sessionKey: route.sessionKey,
-              agentId: route.agentId,
-            });
+              session,
+              frame.deviceDisplayName,
+              formatHumanPromptContext(humanContext),
+            );
           }
           if (operation === "release") return this.conversations.release(deviceId, session);
           this.conversations.scope(deviceId, session);
@@ -430,15 +407,8 @@ export class VauxrBridge {
     // that same normalization to routeSessionKey — it stores under whatever
     // string we pass — so we have to build the full form ourselves to
     // preserve session continuity with prior turns / restarts.
-    const defaultAgentId = resolveTargetAgentId(cfg);
-    const route = resolveHumanTurnRoute({
-      agentId: defaultAgentId,
-      deviceId,
-      routing: this.config.routing,
-      humanContext,
-    });
-    const agentId = route.agentId;
-    const identity = voiceContext(agentId, deviceId, deviceDisplayName, route.sessionKey);
+    const agentId = resolveTargetAgentId(cfg);
+    const identity = voiceContext(agentId, deviceId, deviceDisplayName);
     const sessionKey = identity.SessionKey!;
     // Protocol-level runId sent to vauxr-ws in response frames so it can
     // correlate delta/end/error chunks back to this transcript.
@@ -450,17 +420,7 @@ export class VauxrBridge {
 
     // Register before dispatch so onAgentEvent can correlate any event the
     // agent runtime emits for this turn back to the originating device.
-    const activeTurn: ActiveVauxrTurn = {
-      deviceId,
-      sessionKey,
-      isSharedTextSession: route.isSharedTextSession,
-      humanContext,
-      mappedUserId: route.mappedUserId,
-      mappedRole: route.mappedRole,
-      protocolRunId,
-      collect,
-      outboundSequence: 0,
-    };
+    const activeTurn: ActiveVauxrTurn = { deviceId, sessionKey, humanContext, protocolRunId, collect, outboundSequence: 0 };
     this.followups.revoke(sessionKey);
     this.activeRuns.set(deviceId, activeTurn);
 
@@ -780,18 +740,10 @@ export class VauxrBridge {
     return this.activeRuns.get(turn.deviceId) === turn;
   }
 
-  /** Return active voice-turn metadata for a session currently receiving a Vauxr turn. */
-  activeVoiceTurnForSession(sessionKey: string): ActiveVoiceTurnSessionInfo | undefined {
+  /** Return parsed speaker identification metadata for an active voice turn in this session. */
+  activeHumanContextForSession(sessionKey: string): TurnHumanContext | undefined {
     for (const turn of this.activeRuns.values()) {
-      if (turn.sessionKey === sessionKey) {
-        return {
-          deviceId: turn.deviceId,
-          isSharedTextSession: turn.isSharedTextSession,
-          humanContext: turn.humanContext,
-          mappedUserId: turn.mappedUserId,
-          mappedRole: turn.mappedRole,
-        };
-      }
+      if (turn.sessionKey === sessionKey) return turn.humanContext;
     }
     return undefined;
   }

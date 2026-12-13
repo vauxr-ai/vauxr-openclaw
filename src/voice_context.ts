@@ -15,18 +15,13 @@ export function deviceIdFromVoiceSession(agentId: string, sessionKey: string): s
 /** Standard and Realtime share this device/session mapping. deviceId must come from the authenticated server. A validated friendly label
  * affects display only: sender, history key and tool policy continue using deviceId.
  * Timestamp uses milliseconds, unlike enrollment deadlines (Unix seconds). */
-export function voiceContext(
-  agentId: string,
-  deviceId: string,
-  displayName?: unknown,
-  sessionKeyOverride?: string,
-): MsgContext {
+export function voiceContext(agentId: string, deviceId: string, displayName?: unknown): MsgContext {
   return {
     From: deviceId,
     SenderId: deviceId,
     SenderName: deviceId,
     ConversationLabel: friendlyDeviceTitle(displayName) ?? deviceId,
-    SessionKey: sessionKeyOverride ?? `agent:${agentId}:vauxr:${deviceId}`,
+    SessionKey: `agent:${agentId}:vauxr:${deviceId}`,
     Provider: "vauxr",
     Surface: "vauxr",
     Timestamp: Date.now(),
