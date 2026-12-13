@@ -1,4 +1,11 @@
 import { deviceIdFromVoiceSession, isCanonicalDeviceId, voiceContext } from "./voice_context.js";
+import {
+  parseTurnHumanContext,
+  resolveHumanTurnRoute,
+  type HumanRole,
+  type TurnHumanContext,
+  type VauxrHumanRoutingConfig,
+} from "./human-routing.js";
 import { RealtimeConversations } from "./realtime.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocket from "ws";
@@ -24,6 +31,9 @@ interface VauxrInboundFrame {
   name?: string;
   // Optional server-stored display metadata; never an identity or routing key.
   deviceDisplayName?: unknown;
+  // Optional Vauxr human identification metadata on turn frames.
+  human?: unknown;
+  active_humans?: unknown;
   code?: string;
   message?: string;
   agentId?: string;
@@ -46,10 +56,24 @@ interface VauxrBridgeConfig {
   httpUrl?: string;
   strictTls?: boolean;
   voiceSystemPrompt?: string;
+  routing?: VauxrHumanRoutingConfig;
+}
+
+export interface ActiveVoiceTurnSessionInfo {
+  deviceId: string;
+  isSharedTextSession: boolean;
+  humanContext?: TurnHumanContext;
+  mappedUserId?: string;
+  mappedRole?: HumanRole;
 }
 
 interface ActiveVauxrTurn {
   deviceId: string;
+  sessionKey: string;
+  isSharedTextSession: boolean;
+  humanContext?: TurnHumanContext;
+  mappedUserId?: string;
+  mappedRole?: HumanRole;
   protocolRunId: string;
   collect?: (text: string) => void;
   consultRunId?: string;
@@ -276,9 +300,10 @@ export class VauxrBridge {
         break;
       case "agent.transcript":
         if (frame.deviceId && frame.text && !this.activeRuns.has(frame.deviceId)) {
+          const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
           // Never let a dispatch failure escape the ws message handler: an
           // unhandled rejection here takes down the whole gateway process.
-          void this.dispatchTranscript(frame.deviceId, frame.text, frame.deviceDisplayName).catch(
+          void this.dispatchTranscript(frame.deviceId, frame.text, frame.deviceDisplayName, undefined, humanContext).catch(
             (err) => {
               this.api.logger.warn(
                 "[vauxr-bridge] Transcript dispatch failed",
@@ -348,9 +373,22 @@ export class VauxrBridge {
         if (this.realtimeRequests.size >= 4096) throw new Error("Realtime request capacity reached; reconnect integration");
         const previous = this.realtimeTails.get(deviceId) ?? Promise.resolve();
         work = previous.catch(() => undefined).then(async () => {
-          this.conversations ??= new RealtimeConversations(this.api.config, resolveTargetAgentId(this.api.config),
+          const defaultAgentId = resolveTargetAgentId(this.api.config);
+          this.conversations ??= new RealtimeConversations(this.api.config, defaultAgentId,
             message => this.api.logger.warn(message));
-          if (operation === "bootstrap") return this.conversations.bootstrap(deviceId, session, frame.deviceDisplayName);
+          const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
+          if (operation === "bootstrap") {
+            const route = resolveHumanTurnRoute({
+              agentId: defaultAgentId,
+              deviceId,
+              routing: this.config.routing,
+              humanContext,
+            });
+            return this.conversations.bootstrap(deviceId, session, frame.deviceDisplayName, {
+              sessionKey: route.sessionKey,
+              agentId: route.agentId,
+            });
+          }
           if (operation === "release") return this.conversations.release(deviceId, session);
           this.conversations.scope(deviceId, session);
           if (operation === "record") return this.conversations.record(deviceId, session, payload.fragments as never, frame.deviceDisplayName);
@@ -362,7 +400,7 @@ export class VauxrBridge {
             // The server excludes this utterance from record; normal dispatch
             // persists it as the user turn and runs the backend with its usual tools.
             const yielded = await this.dispatchTranscript(deviceId, payload.request,
-              frame.deviceDisplayName, delta => { text += delta; });
+              frame.deviceDisplayName, delta => { text += delta; }, humanContext);
             return { text, ...(yielded ? { yielded } : {}) };
           }
           throw new Error("Unsupported realtime operation");
@@ -378,7 +416,13 @@ export class VauxrBridge {
     }
   }
 
-  private async dispatchTranscript(deviceId: string, text: string, deviceDisplayName?: unknown, collect?: (text: string) => void): Promise<true | undefined> {
+  private async dispatchTranscript(
+    deviceId: string,
+    text: string,
+    deviceDisplayName?: unknown,
+    collect?: (text: string) => void,
+    humanContext?: TurnHumanContext,
+  ): Promise<true | undefined> {
     const cfg = (this.api as { config?: OpenClawConfig }).config as OpenClawConfig;
     // Construct the sessionKey in the same form the old subagent.run path
     // ended up producing after openclaw's internal normalization
@@ -386,8 +430,15 @@ export class VauxrBridge {
     // that same normalization to routeSessionKey — it stores under whatever
     // string we pass — so we have to build the full form ourselves to
     // preserve session continuity with prior turns / restarts.
-    const agentId = resolveTargetAgentId(cfg);
-    const identity = voiceContext(agentId, deviceId, deviceDisplayName);
+    const defaultAgentId = resolveTargetAgentId(cfg);
+    const route = resolveHumanTurnRoute({
+      agentId: defaultAgentId,
+      deviceId,
+      routing: this.config.routing,
+      humanContext,
+    });
+    const agentId = route.agentId;
+    const identity = voiceContext(agentId, deviceId, deviceDisplayName, route.sessionKey);
     const sessionKey = identity.SessionKey!;
     // Protocol-level runId sent to vauxr-ws in response frames so it can
     // correlate delta/end/error chunks back to this transcript.
@@ -399,7 +450,17 @@ export class VauxrBridge {
 
     // Register before dispatch so onAgentEvent can correlate any event the
     // agent runtime emits for this turn back to the originating device.
-    const activeTurn: ActiveVauxrTurn = { deviceId, protocolRunId, collect, outboundSequence: 0 };
+    const activeTurn: ActiveVauxrTurn = {
+      deviceId,
+      sessionKey,
+      isSharedTextSession: route.isSharedTextSession,
+      humanContext,
+      mappedUserId: route.mappedUserId,
+      mappedRole: route.mappedRole,
+      protocolRunId,
+      collect,
+      outboundSequence: 0,
+    };
     this.followups.revoke(sessionKey);
     this.activeRuns.set(deviceId, activeTurn);
 
@@ -717,6 +778,22 @@ export class VauxrBridge {
 
   ownsTurn(turn: ActiveVauxrTurn): boolean {
     return this.activeRuns.get(turn.deviceId) === turn;
+  }
+
+  /** Return active voice-turn metadata for a session currently receiving a Vauxr turn. */
+  activeVoiceTurnForSession(sessionKey: string): ActiveVoiceTurnSessionInfo | undefined {
+    for (const turn of this.activeRuns.values()) {
+      if (turn.sessionKey === sessionKey) {
+        return {
+          deviceId: turn.deviceId,
+          isSharedTextSession: turn.isSharedTextSession,
+          humanContext: turn.humanContext,
+          mappedUserId: turn.mappedUserId,
+          mappedRole: turn.mappedRole,
+        };
+      }
+    }
+    return undefined;
   }
 
   /** Outbound message-tool path: require the exact live turn and device. The return

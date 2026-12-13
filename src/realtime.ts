@@ -29,18 +29,24 @@ export class RealtimeConversations {
   /** Bind an ephemeral media token to existing device history and return bounded
    * context (last 24 entries, 2000 chars each, 12000 total), not a backend run.
    * The 128-scope guard applies even when rebinding an existing token. */
-  async bootstrap(deviceId: string, session: string, displayName?: unknown) {
+  async bootstrap(
+    deviceId: string,
+    session: string,
+    displayName?: unknown,
+    route?: { sessionKey?: string; agentId?: string },
+  ) {
     if (this.sessions.size >= 128) throw new Error("Too many realtime sessions; reconnect the integration");
-    const ctx = voiceContext(this.agentId, deviceId, displayName);
+    const targetAgentId = route?.agentId ?? this.agentId;
+    const ctx = voiceContext(targetAgentId, deviceId, displayName, route?.sessionKey);
     const sessionKey = ctx.SessionKey!;
-    const storePath = resolveStorePath(this.config.session?.store, { agentId: this.agentId });
+    const storePath = resolveStorePath(this.config.session?.store, { agentId: targetAgentId });
     let row = getSessionEntry({ storePath, sessionKey });
     if (!row?.sessionId) {
       await upsertSessionEntry({ storePath, sessionKey, entry: { sessionId: randomUUID(), updatedAt: Date.now() } });
       row = getSessionEntry({ storePath, sessionKey });
     }
     if (!row?.sessionId) throw new Error("Backend session could not be created");
-    const scope = { agentId: this.agentId, sessionKey, sessionId: row.sessionId, storePath };
+    const scope = { agentId: targetAgentId, sessionKey, sessionId: row.sessionId, storePath };
     await recordSessionMetaFromInbound({ storePath, sessionKey, ctx, createIfMissing: false });
     this.sessions.set(`${deviceId}:${session}`, scope);
     const instructions = await resolveRealtimeBootstrapContextInstructions({ config: this.config, ...scope });
@@ -98,7 +104,7 @@ export class RealtimeConversations {
       } };
     });
     await recordSessionMetaFromInbound({ ...scope,
-      ctx: voiceContext(this.agentId, deviceId, displayName), createIfMissing: false });
+      ctx: voiceContext(scope.agentId, deviceId, displayName, scope.sessionKey), createIfMissing: false });
     const receipts: AppendReceipt[] = await appendSessionTranscriptMessagesByIdentity({
       ...scope, config: this.config, messages,
     });
