@@ -29,7 +29,7 @@ export class RealtimeConversations {
   /** Bind an ephemeral media token to existing device history and return bounded
    * context (last 24 entries, 2000 chars each, 12000 total), not a backend run.
    * The 128-scope guard applies even when rebinding an existing token. */
-  async bootstrap(deviceId: string, session: string, displayName?: unknown) {
+  async bootstrap(deviceId: string, session: string, displayName?: unknown, speakerContext?: string) {
     if (this.sessions.size >= 128) throw new Error("Too many realtime sessions; reconnect the integration");
     const ctx = voiceContext(this.agentId, deviceId, displayName);
     const sessionKey = ctx.SessionKey!;
@@ -60,7 +60,8 @@ export class RealtimeConversations {
       budget -= content.length;
       if (!budget) break;
     }
-    return { instructions: instructions ?? "", messages, sessionId: scope.sessionId };
+    const combinedInstructions = [instructions, speakerContext].filter(Boolean).join("\n\n");
+    return { instructions: combinedInstructions, messages, sessionId: scope.sessionId };
   }
 
   /** Refuse stale session IDs after a backend reset instead of writing old history. */

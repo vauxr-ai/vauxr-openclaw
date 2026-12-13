@@ -1,4 +1,5 @@
 import { deviceIdFromVoiceSession, isCanonicalDeviceId, voiceContext } from "./voice_context.js";
+import { formatHumanPromptContext, parseTurnHumanContext, type TurnHumanContext } from "./human-identity.js";
 import { RealtimeConversations } from "./realtime.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocket from "ws";
@@ -24,6 +25,9 @@ interface VauxrInboundFrame {
   name?: string;
   // Optional server-stored display metadata; never an identity or routing key.
   deviceDisplayName?: unknown;
+  // Optional Vauxr speaker identification metadata on turn frames.
+  human?: unknown;
+  active_humans?: unknown;
   code?: string;
   message?: string;
   agentId?: string;
@@ -50,6 +54,8 @@ interface VauxrBridgeConfig {
 
 interface ActiveVauxrTurn {
   deviceId: string;
+  sessionKey: string;
+  humanContext?: TurnHumanContext;
   protocolRunId: string;
   collect?: (text: string) => void;
   consultRunId?: string;
@@ -276,9 +282,10 @@ export class VauxrBridge {
         break;
       case "agent.transcript":
         if (frame.deviceId && frame.text && !this.activeRuns.has(frame.deviceId)) {
+          const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
           // Never let a dispatch failure escape the ws message handler: an
           // unhandled rejection here takes down the whole gateway process.
-          void this.dispatchTranscript(frame.deviceId, frame.text, frame.deviceDisplayName).catch(
+          void this.dispatchTranscript(frame.deviceId, frame.text, frame.deviceDisplayName, undefined, humanContext).catch(
             (err) => {
               this.api.logger.warn(
                 "[vauxr-bridge] Transcript dispatch failed",
@@ -350,7 +357,15 @@ export class VauxrBridge {
         work = previous.catch(() => undefined).then(async () => {
           this.conversations ??= new RealtimeConversations(this.api.config, resolveTargetAgentId(this.api.config),
             message => this.api.logger.warn(message));
-          if (operation === "bootstrap") return this.conversations.bootstrap(deviceId, session, frame.deviceDisplayName);
+          const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
+          if (operation === "bootstrap") {
+            return this.conversations.bootstrap(
+              deviceId,
+              session,
+              frame.deviceDisplayName,
+              formatHumanPromptContext(humanContext),
+            );
+          }
           if (operation === "release") return this.conversations.release(deviceId, session);
           this.conversations.scope(deviceId, session);
           if (operation === "record") return this.conversations.record(deviceId, session, payload.fragments as never, frame.deviceDisplayName);
@@ -362,7 +377,7 @@ export class VauxrBridge {
             // The server excludes this utterance from record; normal dispatch
             // persists it as the user turn and runs the backend with its usual tools.
             const yielded = await this.dispatchTranscript(deviceId, payload.request,
-              frame.deviceDisplayName, delta => { text += delta; });
+              frame.deviceDisplayName, delta => { text += delta; }, humanContext);
             return { text, ...(yielded ? { yielded } : {}) };
           }
           throw new Error("Unsupported realtime operation");
@@ -378,7 +393,13 @@ export class VauxrBridge {
     }
   }
 
-  private async dispatchTranscript(deviceId: string, text: string, deviceDisplayName?: unknown, collect?: (text: string) => void): Promise<true | undefined> {
+  private async dispatchTranscript(
+    deviceId: string,
+    text: string,
+    deviceDisplayName?: unknown,
+    collect?: (text: string) => void,
+    humanContext?: TurnHumanContext,
+  ): Promise<true | undefined> {
     const cfg = (this.api as { config?: OpenClawConfig }).config as OpenClawConfig;
     // Construct the sessionKey in the same form the old subagent.run path
     // ended up producing after openclaw's internal normalization
@@ -399,7 +420,7 @@ export class VauxrBridge {
 
     // Register before dispatch so onAgentEvent can correlate any event the
     // agent runtime emits for this turn back to the originating device.
-    const activeTurn: ActiveVauxrTurn = { deviceId, protocolRunId, collect, outboundSequence: 0 };
+    const activeTurn: ActiveVauxrTurn = { deviceId, sessionKey, humanContext, protocolRunId, collect, outboundSequence: 0 };
     this.followups.revoke(sessionKey);
     this.activeRuns.set(deviceId, activeTurn);
 
@@ -717,6 +738,14 @@ export class VauxrBridge {
 
   ownsTurn(turn: ActiveVauxrTurn): boolean {
     return this.activeRuns.get(turn.deviceId) === turn;
+  }
+
+  /** Return parsed speaker identification metadata for an active voice turn in this session. */
+  activeHumanContextForSession(sessionKey: string): TurnHumanContext | undefined {
+    for (const turn of this.activeRuns.values()) {
+      if (turn.sessionKey === sessionKey) return turn.humanContext;
+    }
+    return undefined;
   }
 
   /** Outbound message-tool path: require the exact live turn and device. The return

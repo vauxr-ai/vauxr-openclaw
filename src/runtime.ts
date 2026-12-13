@@ -1,6 +1,7 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/core';
 import { VauxrAuth } from './auth.js';
 import { VauxrBridge } from './bridge.js';
+import type { TurnHumanContext } from './human-identity.js';
 import { createProtectedStore } from './secret-store.js';
 import { endpoints, VauxrError } from './transport.js';
 
@@ -30,6 +31,9 @@ export class VauxrRuntime {
   }
   deliverFollowup(sessionKey: string | undefined, deviceId: string, text: string): Promise<string> {
     return this.bridge.deliverFollowup(sessionKey, deviceId, text);
+  }
+  activeHumanContextForSession(sessionKey: string): TurnHumanContext | undefined {
+    return this.bridge.activeHumanContextForSession(sessionKey);
   }
   start() {
     // OpenClaw's health monitor can invoke startAccount after a bridge-level
