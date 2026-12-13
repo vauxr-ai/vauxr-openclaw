@@ -5,6 +5,19 @@ on:
     branches: [main]
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Target registry to publish to
+        required: true
+        type: choice
+        options:
+          - clawhub
+          - npm
+      tag:
+        description: Existing published release tag (e.g. v2026.12.11)
+        required: true
+        type: string
 
 jobs:
   # On push to main: compute version and create a draft release
@@ -22,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TODAY=$(date -u +"%-Y.%-m.%-d")
+          TODAY=$(TZ=America/Los_Angeles date +"%-Y.%-m.%-d")
 
           ALL_TAGS=$(gh api repos/${{ github.repository }}/git/refs/tags \
             --paginate --jq '.[].ref' 2>/dev/null || true)
@@ -57,9 +70,9 @@ jobs:
             --draft \
             --notes "## What's Changed\n\n<!-- Add release notes here before publishing -->"
 
-  # On release published: publish to npm
+  # On release published or manual dispatch (npm): publish to npm
   publish-npm:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.registry == 'npm')
     runs-on: ubuntu-latest
     environment: Production
     permissions:
@@ -67,11 +80,33 @@ jobs:
       contents: read
 
     steps:
+      - name: Validate dispatch release
+        if: github.event_name == 'workflow_dispatch'
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "::error::workflow_dispatch is only allowed on main"
+            exit 1
+          fi
+          RELEASE_JSON=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName)
+          IS_DRAFT=$(echo "$RELEASE_JSON" | jq -r '.isDraft')
+          if [ "$IS_DRAFT" != "false" ]; then
+            echo "::error::Release $RELEASE_TAG is a draft or not published"
+            exit 1
+          fi
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tagName')
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.tag || github.sha }}
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
       - name: Upgrade npm for trusted publishing
@@ -79,9 +114,11 @@ jobs:
 
       - name: Extract version from tag
         id: version
+        env:
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.tag || github.event.release.tag_name }}
         run: |
-          VERSION="${{ github.event.release.tag_name }}"
-          VERSION="${VERSION#v}"
+          VERSION="${TAG_NAME#v}"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Update package.json version
@@ -96,26 +133,50 @@ jobs:
       - name: Publish to npm
         run: npm publish --access public --tag latest
 
-  # On release published: publish to ClawHub (independent of npm)
+  # On release published or manual dispatch (clawhub): publish to ClawHub (independent of npm)
   publish-clawhub:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.registry == 'clawhub')
     runs-on: ubuntu-latest
     environment: Production
     permissions:
       contents: read
 
     steps:
+      - name: Validate dispatch release
+        if: github.event_name == 'workflow_dispatch'
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "::error::workflow_dispatch is only allowed on main"
+            exit 1
+          fi
+          RELEASE_JSON=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName)
+          IS_DRAFT=$(echo "$RELEASE_JSON" | jq -r '.isDraft')
+          if [ "$IS_DRAFT" != "false" ]; then
+            echo "::error::Release $RELEASE_TAG is a draft or not published"
+            exit 1
+          fi
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tagName')
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.tag || github.sha }}
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Extract version from tag
         id: version
+        env:
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.tag || github.event.release.tag_name }}
         run: |
-          VERSION="${{ github.event.release.tag_name }}"
-          VERSION="${VERSION#v}"
+          VERSION="${TAG_NAME#v}"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Update package.json version
@@ -128,7 +189,9 @@ jobs:
         run: npm run build
 
       - name: Publish to ClawHub
+        env:
+          CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
         run: |
           npm i -g clawhub
-          clawhub login --token ${{ secrets.CLAWHUB_TOKEN }} --no-browser
-          clawhub package publish . --name @vauxr/openclaw --version "${{ steps.version.outputs.version }}" --source-repo ${{ github.repository }} --source-commit ${{ github.sha }} --source-ref ${{ github.event.release.tag_name }}
+          clawhub login --token "$CLAWHUB_TOKEN" --no-browser
+          clawhub package publish . --name @vauxr/openclaw --version "${{ steps.version.outputs.version }}" --source-repo "${{ github.repository }}" --source-commit "$(git rev-parse HEAD)" --source-ref "${{ steps.version.outputs.tag }}"
