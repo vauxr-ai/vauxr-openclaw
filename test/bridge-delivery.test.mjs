@@ -295,3 +295,273 @@ for (const [scenario, expected] of [
     assert.equal(bridge.runIdToTurn.size, 0);
   });
 }
+
+test('deliver-only runtime forwards final and block replies without onAgentEvent deltas, including collect mode', async () => {
+  const sent = [];
+  let emit;
+  let scenario = 'final-after-lifecycle';
+  const api = {
+    config: { agents: { list: [{ id: 'assistant', default: true }] } },
+    logger: { info() {}, warn() {} },
+    runtime: {
+      events: { onAgentEvent(callback) { emit = callback; return () => {}; } },
+      channel: {
+        session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+        inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
+        reply: {
+          withReplyDispatcher: ({ run }) => run(),
+          createReplyDispatcherWithTyping({ deliver }) {
+            return {
+              dispatcher: { deliver },
+              replyOptions: {},
+              markRunComplete() {},
+              markDispatchIdle() {},
+            };
+          },
+          async dispatchReplyFromConfig({ dispatcher, replyOptions }) {
+            const runId = `deliver-${scenario}`;
+            replyOptions.onAgentRunStart(runId);
+            if (scenario === 'final-after-lifecycle') {
+              // Simulate a deliver-only runtime where lifecycle end fires before
+              // the dispatcher delivers the final payload (and tool payloads are ignored).
+              emit({ runId, stream: 'lifecycle', data: { phase: 'end' } });
+              await dispatcher.deliver({ text: 'tool output' }, { kind: 'tool' });
+              await dispatcher.deliver({ text: 'Delivered final answer.' }, { kind: 'final' });
+              await dispatcher.deliver({ text: 'Duplicate final ignored.' }, { kind: 'final' });
+            } else if (scenario === 'blocks-then-final') {
+              await dispatcher.deliver({ text: 'First block. ' }, { kind: 'block' });
+              await dispatcher.deliver({ text: 'Second block.' }, { kind: 'block' });
+              await dispatcher.deliver({ text: 'First block. Second block.' }, { kind: 'final' });
+            } else if (scenario === 'collect') {
+              emit({ runId, stream: 'lifecycle', data: { phase: 'end' } });
+              await dispatcher.deliver({ text: 'Collected via deliver.' }, { kind: 'final' });
+            }
+          },
+        },
+      },
+    },
+  };
+  const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+  bridge.subscribeAgentEvents();
+  bridge.authenticated = true;
+  bridge.ws = { readyState: 1, send(frame) { sent.push(JSON.parse(frame)); } };
+
+  await bridge.dispatchTranscript('device-1', 'Hello');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].type, 'agent.response.delta');
+  assert.equal(sent[0].text, 'Delivered final answer.');
+  assert.equal(sent[1].type, 'agent.response.end');
+  assert.equal(sent[0].runId, sent[1].runId);
+
+  sent.length = 0;
+  scenario = 'blocks-then-final';
+  await bridge.dispatchTranscript('device-1', 'Two blocks');
+  assert.deepEqual(sent.map(({ type, text }) => [type, text]), [
+    ['agent.response.delta', 'First block. '],
+    ['agent.response.delta', 'Second block.'],
+    ['agent.response.end', undefined],
+  ]);
+
+  sent.length = 0;
+  scenario = 'collect';
+  let collected = '';
+  await bridge.dispatchTranscript('device-1', 'Consult', undefined, delta => { collected += delta; });
+  assert.equal(collected, 'Collected via deliver.');
+  assert.deepEqual(sent, []);
+});
+
+test('streaming delta runtime does not duplicate speech when deliver also fires', async () => {
+  const sent = [];
+  let emit;
+  const api = {
+    config: { agents: { list: [{ id: 'assistant', default: true }] } },
+    logger: { info() {}, warn() {} },
+    runtime: {
+      events: { onAgentEvent(callback) { emit = callback; return () => {}; } },
+      channel: {
+        session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+        inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
+        reply: {
+          withReplyDispatcher: ({ run }) => run(),
+          createReplyDispatcherWithTyping({ deliver }) {
+            return {
+              dispatcher: { deliver },
+              replyOptions: {},
+              markRunComplete() {},
+              markDispatchIdle() {},
+            };
+          },
+          async dispatchReplyFromConfig({ dispatcher, replyOptions }) {
+            const runId = 'stream-run';
+            replyOptions.onAgentRunStart(runId);
+            emit({ runId, stream: 'assistant', data: { delta: 'Hello ' } });
+            emit({ runId, stream: 'assistant', data: { delta: 'world!' } });
+            await dispatcher.deliver({ text: 'Hello world!' }, { kind: 'block' });
+            await dispatcher.deliver({ text: 'Hello world!' }, { kind: 'final' });
+            emit({ runId, stream: 'lifecycle', data: { phase: 'end' } });
+          },
+        },
+      },
+    },
+  };
+  const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+  bridge.subscribeAgentEvents();
+  bridge.authenticated = true;
+  bridge.ws = { readyState: 1, send(frame) { sent.push(JSON.parse(frame)); } };
+
+  await bridge.dispatchTranscript('device-1', 'Stream please');
+  assert.deepEqual(sent.map(({ type, text }) => [type, text]), [
+    ['agent.response.delta', 'Hello '],
+    ['agent.response.delta', 'world!'],
+    ['agent.response.end', undefined],
+  ]);
+
+  let collected = '';
+  await bridge.dispatchTranscript('device-1', 'Consult stream', undefined, delta => { collected += delta; });
+  assert.equal(collected, 'Hello world!');
+});
+
+test('NO_REPLY sentinel is suppressed in deliver for both voice and collect turns', async () => {
+  const sent = [];
+  let deliveredText = 'NO_REPLY';
+  const api = {
+    config: { agents: { list: [{ id: 'assistant', default: true }] } },
+    logger: { info() {}, warn() {} },
+    runtime: {
+      events: { onAgentEvent() { return () => {}; } },
+      channel: {
+        session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+        inbound: { async run({ adapter }) { await adapter.resolveTurn().runDispatch(); } },
+        reply: {
+          withReplyDispatcher: ({ run }) => run(),
+          createReplyDispatcherWithTyping({ deliver }) {
+            return {
+              dispatcher: { deliver },
+              replyOptions: {},
+              markRunComplete() {},
+              markDispatchIdle() {},
+            };
+          },
+          async dispatchReplyFromConfig({ dispatcher }) {
+            await dispatcher.deliver({ text: deliveredText }, { kind: 'final' });
+          },
+        },
+      },
+    },
+  };
+  const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+  bridge.subscribeAgentEvents();
+  bridge.authenticated = true;
+  bridge.ws = { readyState: 1, send(frame) { sent.push(JSON.parse(frame)); } };
+
+  for (const token of ['NO_REPLY', '  no_reply \n']) {
+    sent.length = 0;
+    deliveredText = token;
+    await bridge.dispatchTranscript('device-1', 'Stay silent');
+    assert.deepEqual(sent.map(({ type }) => type), ['agent.response.end']);
+
+    let collected = '';
+    await bridge.dispatchTranscript('device-1', 'Consult silent', undefined, delta => { collected += delta; });
+    assert.equal(collected, '');
+  }
+});
+
+test('replacement agent.transcript retires the active turn, isolates late callbacks, and completes the new turn cleanly', async () => {
+  const sent = [];
+  const dispatches = [];
+  let emit;
+  const api = {
+    config: { agents: { list: [{ id: 'assistant', default: true }] } },
+    logger: { info() {}, warn() {} },
+    runtime: {
+      events: { onAgentEvent(callback) { emit = callback; return () => {}; } },
+      channel: {
+        session: { resolveStorePath: () => '/unused', recordInboundSession() {} },
+        inbound: {
+          run({ adapter }) {
+            const turn = adapter.resolveTurn();
+            const promise = turn.runDispatch();
+            dispatches.at(-1).skip = turn.runDispatchLifecycle.onDispatchSkipped;
+            return promise;
+          },
+        },
+        reply: {
+          withReplyDispatcher: ({ run }) => run(),
+          createReplyDispatcherWithTyping({ deliver }) {
+            return {
+              dispatcher: { deliver },
+              replyOptions: {},
+              markRunComplete() {},
+              markDispatchIdle() {},
+            };
+          },
+          dispatchReplyFromConfig({ ctx, dispatcher, replyOptions }) {
+            return new Promise((resolve, reject) => {
+              dispatches.push({
+                body: ctx.Body,
+                deliver: dispatcher.deliver,
+                onAgentRunStart: replyOptions.onAgentRunStart,
+                resolve,
+                reject,
+              });
+            });
+          },
+        },
+      },
+    },
+  };
+
+  const bridge = new VauxrBridge(api, { url: 'http://localhost:1' });
+  bridge.subscribeAgentEvents();
+  bridge.authenticated = true;
+  bridge.ws = { readyState: 1, send(frame) { sent.push(JSON.parse(frame)); } };
+
+  // First transcript starts and stays in-flight with a pending voice action.
+  bridge.handleFrame({ type: 'agent.transcript', deviceId: 'device-1', text: 'First utterance' });
+  assert.equal(dispatches.length, 1);
+  const firstTurn = bridge.activeRuns.get('device-1');
+  dispatches[0].onAgentRunStart('old-run');
+  const pendingAction = bridge.contextAction(firstTurn, { op: 'voice_end' });
+  // Discard the outbound agent.ui.action frame so we only assert response frames below.
+  assert.equal(sent.splice(0).length, 1);
+
+  // Second transcript arrives while the first turn is still active.
+  bridge.handleFrame({ type: 'agent.transcript', deviceId: 'device-1', text: 'Second utterance' });
+  assert.equal(dispatches.length, 2);
+  await assert.rejects(pendingAction, /Vauxr voice turn retired/);
+  const secondTurn = bridge.activeRuns.get('device-1');
+  assert.notEqual(secondTurn, firstTurn);
+  assert.equal(bridge.runIdToTurn.has('old-run'), false);
+  // Retiring the first turn must NOT emit a stale agent.response.end.
+  assert.deepEqual(sent, []);
+
+  // Start the replacement run and bombard with late callbacks from the retired turn.
+  dispatches[1].onAgentRunStart('new-run');
+  dispatches[0].onAgentRunStart('late-old-run');
+  emit({ runId: 'old-run', stream: 'assistant', data: { delta: 'stale delta' } });
+  emit({ runId: 'late-old-run', stream: 'assistant', data: { delta: 'late stale delta' } });
+  emit({ runId: 'old-run', stream: 'error', data: {} });
+  emit({ runId: 'old-run', stream: 'lifecycle', data: { phase: 'end' } });
+  await dispatches[0].deliver({ text: 'stale delivered reply' }, { kind: 'final' });
+  dispatches[0].skip();
+  dispatches[0].resolve({});
+  await new Promise(resolve => setImmediate(resolve));
+
+  // Replacement turn still owns activeRuns and received zero stale frames.
+  assert.equal(bridge.activeRuns.get('device-1'), secondTurn);
+  assert.equal(bridge.runIdToTurn.get('new-run'), secondTurn);
+  assert.equal(bridge.runIdToTurn.has('late-old-run'), false);
+  assert.deepEqual(sent, []);
+
+  // Complete the replacement turn via deliver and verify clean delta + end.
+  await dispatches[1].deliver({ text: 'Fresh replacement answer.' }, { kind: 'final' });
+  dispatches[1].resolve({});
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(sent, [
+    { type: 'agent.response.delta', deviceId: 'device-1', runId: secondTurn.protocolRunId, text: 'Fresh replacement answer.' },
+    { type: 'agent.response.end', deviceId: 'device-1', runId: secondTurn.protocolRunId },
+  ]);
+  assert.equal(bridge.activeRuns.size, 0);
+  assert.equal(bridge.runIdToTurn.size, 0);
+});

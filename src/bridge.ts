@@ -56,6 +56,10 @@ interface ActiveVauxrTurn {
   yielded?: true;
   error?: boolean;
   terminalSent?: true;
+  retired?: true;
+  streamedAssistantText?: true;
+  deliveredBlockText?: true;
+  deliveredFinalText?: true;
   outboundSequence: number;
   spokenPreambleItems?: Set<string>;
 }
@@ -94,6 +98,7 @@ export function currentContextAction(action: Record<string, unknown>): Promise<u
 
 const INITIAL_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 30000;
+const SILENT_REPLY_SENTINEL = "NO_REPLY";
 // Busy devices acknowledge custody with "held". An idle native device may
 // spend up to 15s bootstrapping before audio starts, and replies only after
 // playback. Bound the tool wait rather than waiting out the server's full TTS budget.
@@ -184,6 +189,10 @@ export class VauxrBridge {
   // There is no backend-cancel frame in this protocol.
   private retireTurns() {
     this.authenticated = false;
+    for (const turn of this.activeRuns.values()) {
+      turn.retired = true;
+      turn.terminalSent = true;
+    }
     for (const pending of this.voiceActionRequests.values()) {
       clearTimeout(pending.timer); pending.reject(new Error("Vauxr disconnected; check device state before retrying"));
     }
@@ -192,6 +201,29 @@ export class VauxrBridge {
     this.sentinelBuffer.clear(); this.sentinelMode.clear();
     this.followups.clear();
     for (const result of this.followupResults.values()) result.settle(false);
+  }
+
+  // Retires a single device's active turn before dispatching a replacement
+  // transcript. Does not emit a stale agent.response.end so the replacement
+  // turn owns the device's next response frames cleanly.
+  private retireDeviceTurn(deviceId: string): void {
+    const existing = this.activeRuns.get(deviceId);
+    if (!existing) return;
+    existing.retired = true;
+    existing.terminalSent = true;
+    this.activeRuns.delete(deviceId);
+    this.sentinelBuffer.delete(deviceId);
+    this.sentinelMode.delete(deviceId);
+    for (const [rid, turn] of this.runIdToTurn) {
+      if (turn === existing) this.runIdToTurn.delete(rid);
+    }
+    for (const [requestId, pending] of this.voiceActionRequests) {
+      if (pending.deviceId === deviceId) {
+        clearTimeout(pending.timer);
+        this.voiceActionRequests.delete(requestId);
+        pending.reject(new Error("Vauxr voice turn retired"));
+      }
+    }
   }
 
   /** Reconcile saved authority with the socket credential. Generation guards prevent
@@ -275,7 +307,13 @@ export class VauxrBridge {
         void this.handleRealtime(frame);
         break;
       case "agent.transcript":
-        if (frame.deviceId && frame.text && !this.activeRuns.has(frame.deviceId)) {
+        if (frame.deviceId && frame.text) {
+          if (this.activeRuns.has(frame.deviceId)) {
+            this.api.logger.info(
+              "[vauxr-bridge] Retiring active voice turn for replacement transcript",
+            );
+            this.retireDeviceTurn(frame.deviceId);
+          }
           // Never let a dispatch failure escape the ws message handler: an
           // unhandled rejection here takes down the whole gateway process.
           void this.dispatchTranscript(frame.deviceId, frame.text, frame.deviceDisplayName).catch(
@@ -466,13 +504,17 @@ export class VauxrBridge {
               this.api.runtime.channel.session.recordInboundSession,
             runDispatch: async () => {
               // Ordinary assistant output flows through the onAgentEvent delta
-              // tap for lowest TTS latency. Explicit message-tool text uses the
-              // channel outbound adapter, bound below to this exact turn. The
-              // reply dispatcher's `deliver` remains a no-op; it only satisfies
-              // the channel-turn contract.
+              // tap for lowest TTS latency. Runtimes that deliver final or block
+              // replies without streaming assistant deltas fall back to `deliver`.
+              // Explicit message-tool text uses the channel outbound adapter,
+              // bound below to this exact turn.
               const reply = this.api.runtime.channel.reply;
               const { dispatcher, replyOptions, markRunComplete, markDispatchIdle } =
-                reply.createReplyDispatcherWithTyping({ deliver: async () => undefined });
+                reply.createReplyDispatcherWithTyping({
+                  deliver: async (payload, info) => {
+                    this.handleDeliveredReply(activeTurn, payload, info);
+                  },
+                });
               return await outboundTurnContext.run(
                 { bridge: this, turn: activeTurn },
                 () => reply.withReplyDispatcher({
@@ -492,7 +534,7 @@ export class VauxrBridge {
                       // This turn streams replies to its originating device.
                       sourceReplyDeliveryMode: "automatic",
                       onAgentRunStart: (runId) => {
-                        if (this.activeRuns.get(deviceId) === activeTurn) {
+                        if (this.ownsTurn(activeTurn) && !activeTurn.retired) {
                           this.runIdToTurn.set(runId, activeTurn);
                           if (collect && activeTurn.consultRunId !== runId) {
                             activeTurn.consultRunId = runId;
@@ -561,9 +603,12 @@ export class VauxrBridge {
       // Only the dispatch that owns this SDK run can register it. Late
       // starts/events from a retired turn cannot latch onto its replacement.
       const active = this.runIdToTurn.get(event.runId);
-      if (!active || this.activeRuns.get(active.deviceId) !== active) return;
+      if (!active || active.retired || !this.ownsTurn(active)) return;
       if (active.collect) {
-        if (event.stream === "assistant" && typeof event.data["delta"] === "string") active.collect(event.data["delta"]);
+        if (event.stream === "assistant" && typeof event.data["delta"] === "string" && event.data["delta"].length > 0) {
+          active.streamedAssistantText = true;
+          active.collect(event.data["delta"]);
+        }
         if (event.runId === active.consultRunId && event.stream === "lifecycle" &&
             event.data["phase"] === "end" && event.data["yielded"] === true) {
           active.yielded = true;
@@ -599,29 +644,30 @@ export class VauxrBridge {
         // duplicating it in TTS. The OpenClaw runtime emits at least
         // one final assistant event per run with `{ text }` only (no
         // `delta`); those carry no new content and must be dropped.
+        if (active.deliveredFinalText) return;
         const delta = event.data["delta"];
         if (typeof delta !== "string" || delta.length === 0) return;
 
         const mode = this.sentinelMode.get(deviceId);
         if (mode === "suppressed") return;
         if (mode === "passthrough") {
+          active.streamedAssistantText = true;
           this.send({ type: "agent.response.delta", deviceId, runId, text: delta });
           return;
         }
 
         // Buffering: hold deltas while the accumulated text could
         // still complete the silent-reply sentinel.
-        const SENTINEL = "NO_REPLY";
         const buffered = (this.sentinelBuffer.get(deviceId) ?? "") + delta;
         const normalized = buffered.trim().toUpperCase();
 
-        if (normalized === SENTINEL) {
+        if (normalized === SILENT_REPLY_SENTINEL) {
           // Confirmed sentinel — suppress everything for this run.
           this.sentinelMode.set(deviceId, "suppressed");
           this.sentinelBuffer.delete(deviceId);
           return;
         }
-        if (SENTINEL.startsWith(normalized)) {
+        if (SILENT_REPLY_SENTINEL.startsWith(normalized)) {
           // Could still become the sentinel — keep holding.
           this.sentinelBuffer.set(deviceId, buffered);
           return;
@@ -630,11 +676,18 @@ export class VauxrBridge {
         // the rest of the run.
         this.sentinelMode.set(deviceId, "passthrough");
         this.sentinelBuffer.delete(deviceId);
+        active.streamedAssistantText = true;
         this.send({ type: "agent.response.delta", deviceId, runId, text: buffered });
       }
 
       if (event.stream === "lifecycle" && event.data["phase"] === "end") {
-        this.finishVoiceTurn(active);
+        // Finish immediately once assistant text has already been streamed or
+        // delivered. Otherwise defer agent.response.end to dispatch settlement
+        // so deliver-only runtimes can still emit their final reply after
+        // lifecycle end.
+        if (active.streamedAssistantText || active.deliveredBlockText || active.deliveredFinalText) {
+          this.finishVoiceTurn(active);
+        }
       }
 
       if (event.stream === "error") {
@@ -736,6 +789,53 @@ export class VauxrBridge {
       text,
     });
     return messageId;
+  }
+
+  private handleDeliveredReply(
+    turn: ActiveVauxrTurn,
+    payload: { text?: string } | undefined,
+    info?: { kind?: string },
+  ): void {
+    if (!this.ownsTurn(turn) || turn.retired || turn.terminalSent) return;
+    const kind = info?.kind;
+    if (kind === "tool") return;
+    if (turn.streamedAssistantText) return;
+    if (kind === "block") {
+      if (turn.deliveredFinalText) return;
+    } else if (turn.deliveredBlockText || turn.deliveredFinalText) {
+      return;
+    }
+
+    const text = payload?.text;
+    if (typeof text !== "string" || text.trim().length === 0) return;
+    if (text.trim().toUpperCase() === SILENT_REPLY_SENTINEL) {
+      if (!turn.collect) {
+        this.sentinelMode.set(turn.deviceId, "suppressed");
+        this.sentinelBuffer.delete(turn.deviceId);
+      }
+      return;
+    }
+    if (!turn.collect && this.sentinelMode.get(turn.deviceId) === "suppressed") return;
+
+    if (kind === "block") {
+      turn.deliveredBlockText = true;
+    } else {
+      turn.deliveredFinalText = true;
+    }
+
+    if (turn.collect) {
+      turn.collect(text);
+      return;
+    }
+
+    this.sentinelMode.set(turn.deviceId, "passthrough");
+    this.sentinelBuffer.delete(turn.deviceId);
+    this.send({
+      type: "agent.response.delta",
+      deviceId: turn.deviceId,
+      runId: turn.protocolRunId,
+      text,
+    });
   }
 
   private finishVoiceTurn(turn: ActiveVauxrTurn, errorMessage?: string): void {
