@@ -6,6 +6,7 @@ import { registerTools } from "./src/tools.js";
 import { VauxrRuntime } from "./src/runtime.js";
 import { endpoints } from "./src/transport.js";
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./src/defaults.js";
+import { formatHumanPromptContext } from "./src/human-identity.js";
 
 interface VauxrConfig {
   url: string;
@@ -100,7 +101,10 @@ const entry = defineChannelPluginEntry({
         };
       }
       if (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey)) {
-        return { appendSystemContext: voicePrompt };
+        const speakerContext = formatHumanPromptContext(active().activeHumanContextForSession(ctx.sessionKey));
+        return {
+          appendSystemContext: speakerContext ? `${voicePrompt}\n\n${speakerContext}` : voicePrompt,
+        };
       }
       return undefined;
     });
