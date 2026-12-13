@@ -1,8 +1,11 @@
 import { createChatChannelPlugin, createChannelPluginBase } from "openclaw/plugin-sdk/core";
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./defaults.js";
+import { currentTurnContextState, deliverCurrentTurnText, FollowupNotEligibleError, resolveTargetAgentId } from "./bridge.js";
 import { createTopLevelChannelConfigBase } from "openclaw/plugin-sdk/channel-config-helpers";
+import { deviceIdFromVoiceSession, isCanonicalDeviceId } from "./voice_context.js";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 
+/** The server integration is a single OpenClaw account, not one account per device. */
 export interface VauxrAccount {
   accountId?: string | null;
 }
@@ -23,23 +26,22 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
         const section = resolveSection(cfg);
         const url = section?.url;
         return {
-          accountId: url ?? "default",
-          // running/connected drive UI status indicators
-          ...(url ? { running: true, connected: true } : {}),
+          accountId: "default",
+          // Runtime status is supplied only after enrollment and socket authentication.
         };
       },
       // Single-account channel — listAccountIds returns either the single
       // resolved id or an empty array if the channel isn't configured.
       listAccountIds: (cfg) => {
         const section = resolveSection(cfg);
-        return section?.url ? [section.url] : [];
+        return section?.url ? ["default"] : [];
       },
-      defaultAccountId: (cfg) => resolveSection(cfg)?.url ?? "default",
+      defaultAccountId: () => "default",
     }),
     setup: {
       resolveAccountId({ cfg }) {
         const section = resolveSection(cfg);
-        return section?.url ?? "default";
+        return "default";
       },
       applyAccountConfig({ cfg, input }) {
         const updated = structuredClone(cfg) as Record<string, unknown>;
@@ -49,8 +51,10 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
           // Existing value (if any) takes precedence via spread order.
           voiceSystemPrompt: DEFAULT_VOICE_SYSTEM_PROMPT,
           ...((channels.vauxr ?? {}) as Record<string, unknown>),
-          ...(input as Record<string, unknown>),
+          ...Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([key]) =>
+            ['url', 'httpUrl', 'strictTls', 'voiceSystemPrompt', 'otaPublicBase', 'alsoAllow', 'targetAgent'].includes(key))),
         } as Record<string, unknown>;
+        delete merged.token; // Remove obsolete shared credentials, preserving unrelated settings.
         channels.vauxr = merged;
         updated.channels = channels;
         applyToolsBySenderPolicy(updated, merged);
@@ -58,64 +62,102 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
       },
     },
   }) as Parameters<typeof createChatChannelPlugin<VauxrAccount>>[0]["base"],
-  // No security/pairing — vauxr devices are trusted local hardware
+  // Only scoped, enrolled channel authority can deliver physical-device voice turns.
   outbound: {
-    // Outbound responses are delivered via the WS bridge, not the outbound adapter
-    // This stub satisfies the ChannelPlugin interface
     base: {
       deliveryMode: "direct",
     },
     attachedResults: {
       channel: "vauxr",
-      sendText: async () => ({ messageId: "bridge" }),
+      sendText: async (ctx) => {
+        const { to, text, signal } = ctx;
+        if (signal?.aborted) throw signal.reason ?? new Error("Vauxr outbound send aborted");
+        const turn = currentTurnContextState();
+        if (turn === "active") return { messageId: deliverCurrentTurnText(to, text) };
+        const unavailable = () => new Error(turn === "retired"
+          ? "Vauxr voice turn is no longer available for outbound text"
+          : "No active Vauxr voice turn for outbound text");
+        const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
+        if (!runtime || ctx.silent) throw unavailable();
+        // Current hosts project the producer session; older SDK typings omit it.
+        const sessionKey = "sessionKey" in ctx && typeof ctx.sessionKey === "string" ? ctx.sessionKey : undefined;
+        try {
+          return { messageId: await runtime.deliverFollowup(sessionKey, to, text) };
+        } catch (error) {
+          // Detached continuations can inherit ALS after the original turn
+          // retires. Only admission failures should read as stale-turn errors.
+          if (turn === "retired" && error instanceof FollowupNotEligibleError) throw unavailable();
+          throw error;
+        }
+      },
     },
   },
 });
 
-// gateway.startAccount is required for OpenClaw to mark this channel as
-// "running" and "configured" in the UI. The actual bridge lifecycle is
-// managed by registerFull in index.ts (which has access to the full plugin
-// API). This stub holds the channel in running state until the gateway stops.
-// isConfigured: tells OpenClaw the channel is configured when url is set.
-vauxrPlugin.config.isConfigured = (_account: unknown, cfg: OpenClawConfig) => {
-  return Boolean(resolveSection(cfg)?.url);
-};
-
-vauxrPlugin.gateway = {
-  startAccount: async (ctx: { abortSignal: AbortSignal }) => {
-    // If the channel was aborted before startAccount even ran, there's no
-    // bridge to start and nothing to clean up — short-circuit.
-    if (ctx.abortSignal.aborted) return;
-    const g = globalThis as { __vauxrBridge?: { start(): void; stop(): void } };
-    g.__vauxrBridge?.start();
-    try {
-      await new Promise<void>((resolve) => {
-        // Guard against the race where the signal aborts between the
-        // top-of-function check and the listener attach below. In that
-        // window `addEventListener("abort", ...)` would never fire,
-        // hanging startAccount forever.
-        if (ctx.abortSignal.aborted) {
-          resolve();
-          return;
-        }
-        ctx.abortSignal.addEventListener("abort", () => resolve(), { once: true });
-      });
-    } finally {
-      // Always stop the bridge on the way out — covers normal abort,
-      // already-aborted-after-attach, and any thrown error in between.
-      g.__vauxrBridge?.stop();
-    }
+vauxrPlugin.messaging = {
+  targetResolver: {
+    hint: "Use the exact connected Vauxr device ID or its canonical session address.",
+    // The host accepts ID-like targets when resolveTarget returns null. Keep
+    // them on the strict lookup path so unknown and offline IDs fail closed.
+    looksLikeId: () => false,
+    async resolveTarget({ cfg, input, accountId, preferredKind }) {
+      if ((accountId != null && accountId !== "default") ||
+          (preferredKind != null && preferredKind !== "user")) return null;
+      const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
+      const deviceId = isCanonicalDeviceId(input) ? input :
+        deviceIdFromVoiceSession(resolveTargetAgentId(cfg), input);
+      if (!deviceId || !await runtime?.isConnectedDevice(deviceId)) return null;
+      // Normalize only the destination. Core still supplies the independent
+      // producer session consumed by the outbound wake gate.
+      return { to: deviceId, kind: "user", source: "normalized" };
+    },
   },
 };
 
+// Configuration presence and authenticated connectivity are distinct.
+vauxrPlugin.config.isConfigured = (_account: unknown, cfg: OpenClawConfig) => Boolean(resolveSection(cfg)?.url);
+export function gatewayForRuntime(owned?: import("./runtime.js").VauxrRuntime): NonNullable<typeof vauxrPlugin.gateway> {
+ return {
+  startAccount: async (ctx) => {
+    if (ctx.abortSignal.aborted) return;
+    const g = globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime };
+    const runtime = owned ?? g.__vauxrRuntime;
+    if (!runtime) { ctx.setStatus({ accountId: ctx.accountId, running: false, connected: false, lastError: "Vauxr runtime unavailable" }); return; }
+    // Account startup, not registration, transfers bridge ownership. A late
+    // abort from the previous account must never retire its replacement.
+    if (g.__vauxrRuntime !== runtime) { g.__vauxrRuntime?.stop(); g.__vauxrRuntime = runtime; }
+    const update = () => {
+      const status = runtime.auth.status();
+      ctx.setStatus({ accountId: ctx.accountId, running: true, connected: status.state === 'connected',
+        lastError: status.state === 'connected' ? null : `Vauxr: ${status.state}` });
+    };
+    runtime.auth.onStatus = update;
+    runtime.start(); update();
+    try {
+      await new Promise<void>(resolve => {
+        if (ctx.abortSignal.aborted) { resolve(); return; }
+        ctx.abortSignal.addEventListener('abort', () => resolve(), { once: true });
+      });
+    } finally {
+      if (g.__vauxrRuntime === runtime && runtime.auth.onStatus === update) {
+        runtime.stop(); runtime.auth.onStatus = undefined; delete g.__vauxrRuntime;
+      }
+      ctx.setStatus({ accountId: ctx.accountId, running: false, connected: false });
+    }
+  },
+ };
+}
+vauxrPlugin.gateway = gatewayForRuntime();
+
 interface VauxrSection {
   url?: string;
-  token?: string;
+  strictTls?: boolean;
   voiceSystemPrompt?: string;
   alsoAllow?: string[];
   targetAgent?: string;
 }
 
+/** Resolve configuration presence only; a URL is not evidence of enrollment or readiness. */
 function resolveSection(cfg: OpenClawConfig): VauxrSection | undefined {
   const raw = cfg as Record<string, unknown>;
   const channelsCfg = (raw.channels as Record<string, unknown> | undefined)?.vauxr as
@@ -126,11 +168,12 @@ function resolveSection(cfg: OpenClawConfig): VauxrSection | undefined {
       | Record<string, unknown>
       | undefined
   )?.vauxr as { config?: VauxrSection } | undefined;
-  return channelsCfg ?? pluginsCfg?.config;
+  const config = pluginsCfg?.config;
+  return channelsCfg ?? (config as { vauxr?: VauxrSection } | undefined)?.vauxr ?? config;
 }
 
 // Key used by OpenClaw's per-sender tool policy resolver to match
-// vauxr-originated runs. Format is `channel:<channelId>:<senderId>`;
+// vauxr-originated runs. Format is `channel:<agentId>:<senderId>`;
 // wildcard senderId applies to every vauxr device.
 const VAUXR_TOOLS_BY_SENDER_KEY = "channel:vauxr:*";
 

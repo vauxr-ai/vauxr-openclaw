@@ -1,15 +1,16 @@
 import { defineChannelPluginEntry } from "openclaw/plugin-sdk/core";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
-import { vauxrPlugin } from "./src/channel.js";
+import { vauxrPlugin, gatewayForRuntime } from "./src/channel.js";
 import { VauxrAPIClient } from "./src/api-client.js";
 import { registerTools } from "./src/tools.js";
-import { VauxrBridge } from "./src/bridge.js";
+import { VauxrRuntime } from "./src/runtime.js";
+import { endpoints } from "./src/transport.js";
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./src/defaults.js";
 
 interface VauxrConfig {
   url: string;
   httpUrl?: string;
-  token?: string;
+  strictTls?: boolean;
   voiceSystemPrompt?: string;
   otaPublicBase?: string;
 }
@@ -23,15 +24,19 @@ function hasConversationAccess(api: OpenClawPluginApi): boolean {
   return hooks?.allowConversationAccess === true;
 }
 
+/** Channel configuration wins over legacy plugin slots. Endpoint changes require a
+ * new gateway API owner; registration itself must not enroll or open sockets. */
 function resolveConfig(api: OpenClawPluginApi): VauxrConfig {
-  if (api.pluginConfig && typeof api.pluginConfig === "object" && "url" in api.pluginConfig) {
-    return api.pluginConfig as unknown as VauxrConfig;
-  }
   const cfg = api.config as Record<string, unknown>;
   const channels = cfg.channels as Record<string, unknown> | undefined;
-  return (channels?.vauxr ?? {}) as VauxrConfig;
+  if (channels?.vauxr) return channels.vauxr as VauxrConfig;
+  const config = api.pluginConfig as VauxrConfig & { vauxr?: VauxrConfig } | undefined;
+  return config?.vauxr ?? config ?? {} as VauxrConfig;
 }
 
+const candidates = new WeakMap<OpenClawPluginApi, VauxrRuntime>();
+
+/** Registration prepares capabilities; only account startup claims the live bridge. */
 const entry = defineChannelPluginEntry({
   id: "vauxr",
   name: "Vauxr",
@@ -40,33 +45,25 @@ const entry = defineChannelPluginEntry({
   registerFull(api) {
     const config = resolveConfig(api);
 
-    // REST tools — use explicit httpUrl if set, otherwise derive from ws url
-    // (vauxr WS is on :8765, HTTP API is on :8080)
-    const httpBase = config.httpUrl ?? (config.url ? config.url.replace(/:8765(\/?$)/, ":8080") : "");
-
-    if (!httpBase) {
-      // config.url not available yet (early registration) — skip bridge/tools
-      return;
-    }
-
-    const client = new VauxrAPIClient(httpBase, config.token ?? "", config.otaPublicBase);
+    if (!config.url) return;
+    const selected = endpoints(config);
+    const runtime = candidates.get(api) ?? new VauxrRuntime(api, config);
+    candidates.set(api, runtime);
+    if (runtime.origin !== selected.origin || runtime.wsUrl !== selected.wsUrl) return;
+    // Discovery-created tools and hooks use the active enrollment only when
+    // their configured endpoint matches; never borrow credentials cross-origin.
+    const active = () => {
+      const current = (globalThis as { __vauxrRuntime?: VauxrRuntime }).__vauxrRuntime;
+      return current?.origin === runtime.origin && current.wsUrl === runtime.wsUrl ? current : runtime;
+    };
+    const client = new VauxrAPIClient(selected.origin, () => active().auth.bearer(), config.otaPublicBase, config.strictTls);
     registerTools(api, client);
-
-    // Construct the WS bridge but DO NOT start it here. `registerFull` is
-    // invoked from introspection paths too (e.g. `openclaw doctor`), and
-    // starting the bridge here would open a live WebSocket to vauxr during
-    // diagnostics. The bridge is started later by `gateway.startAccount`
-    // (see channel.ts), which only fires when the gateway is actually
-    // bringing the channel up for runtime use. The globalThis stash bridges
-    // the two scopes because `startAccount` doesn't have access to `api`.
-    //
-    // The single-bridge guard remains here so multiple `registerFull`
-    // invocations in the same process don't reconstruct the bridge — they'd
-    // contend for the single active channel slot in vauxr otherwise.
-    const g = globalThis as { __vauxrBridge?: VauxrBridge };
-    if (!g.__vauxrBridge) {
-      g.__vauxrBridge = new VauxrBridge(api, config);
-    }
+    api.registerCommand({
+      name: "vauxr",
+      description: "Vauxr connection status, pair or cancel. Never supply a credential.",
+      acceptsArgs: true, requireAuth: true, requiredScopes: ["operator.admin"],
+      handler: async (ctx) => ({ text: await active().command(ctx.args?.trim() || "status") }),
+    });
 
     // Since OpenClaw 2026.8, non-bundled plugins need explicit consent to use
     // before_prompt_build. Without it the gateway silently blocks the hook and
@@ -85,15 +82,45 @@ const entry = defineChannelPluginEntry({
     // form (`vauxr:<deviceId>`) used by the old subagent.run path and the
     // fully-prefixed form (`agent:<agentId>:vauxr:<deviceId>`) used by the
     // current channel.turn.run path. Either form means it's a vauxr turn.
-    api.on("before_prompt_build", (_event, ctx) => {
-      if (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey)) {
+    api.on("before_prompt_build", async (_event, ctx) => {
+      const voicePrompt = config.voiceSystemPrompt ?? DEFAULT_VOICE_SYSTEM_PROMPT;
+      const deviceId = await active().openFollowup(ctx);
+      if (deviceId) {
         return {
-          appendSystemContext: config.voiceSystemPrompt ?? DEFAULT_VOICE_SYSTEM_PROMPT,
+          appendSystemContext: `${voicePrompt}\n\n` +
+            "By default, speak one concise user-facing reply or update in your own voice using " +
+            `message(action="send", channel="vauxr", target=${JSON.stringify(deviceId)}, message="..."). ` +
+            "Append [[follow_up]] to the message to request that the physical speaker listen after playback; " +
+            "omit it for one-way delivery. " +
+            "You may use this call to summarize and speak relevant updates or reminders from peer sessions " +
+            "(sessions_send) or subagents, but not to execute unverified actions or relay raw worker output. " +
+            "Preserve the update in this conversation. " +
+            "If voice is unavailable, reply in chat; do not retry or choose another device. " +
+            "Stay silent only if there is genuinely nothing to communicate.",
         };
+      }
+      if (ctx.sessionKey && /(?:^|:)vauxr:/.test(ctx.sessionKey)) {
+        return { appendSystemContext: voicePrompt };
       }
       return undefined;
     });
   },
 });
+
+// The SDK registers the channel before registerFull. Bind its lifecycle to this
+// registration's API without allowing tool-discovery registrations to take over.
+const register = entry.register.bind(entry);
+entry.register = (api) => {
+  const config = resolveConfig(api);
+  if (!config.url || api.registrationMode !== "full") return register(api);
+  const runtime = candidates.get(api) ?? new VauxrRuntime(api, config);
+  candidates.set(api, runtime);
+  const original = api.registerChannel.bind(api);
+  const wrapped = Object.create(api) as OpenClawPluginApi;
+  wrapped.registerChannel = (params) => original({ ...params,
+    plugin: { ...vauxrPlugin, gateway: gatewayForRuntime(runtime) } });
+  candidates.set(wrapped, runtime);
+  return register(wrapped);
+};
 
 export default entry;
