@@ -106,7 +106,7 @@ export function formatHumanPromptContext(humanCtx: TurnHumanContext | undefined)
   if (humanCtx.human) {
     const stickyNote = humanCtx.human.sticky ? ", sticky" : "";
     lines.push(
-      `Vauxr speaker identification: ${humanCtx.human.name} (id: ${humanCtx.human.id}, confidence: ${humanCtx.human.confidence.toFixed(2)}${stickyNote}).`,
+      `Vauxr speaker identification: ${humanCtx.human.name} (id: ${humanCtx.human.id}${stickyNote}).`,
     );
   } else {
     lines.push("Vauxr speaker identification: unknown speaker (unrecognized voice).");

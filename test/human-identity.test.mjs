@@ -42,7 +42,8 @@ test('parseTurnHumanContext matches Vauxr wire contract and sanitizes malformed 
   assert.equal(parsed.activeHumans.length, 1);
   assert.equal(parsed.activeHumans[0].avatar_url, '/api/humans/h_1/avatar');
   const formatted = formatHumanPromptContext(parsed);
-  assert.ok(formatted.includes('Alex (id: h_1, confidence: 0.84, sticky)'));
+  assert.ok(formatted.includes('Alex (id: h_1, sticky)'));
+  assert.ok(!formatted.includes('confidence:'));
   assert.ok(formatted.includes('Recently active speakers on this device: Alex (h_1)'));
 
   // Malformed payloads fail closed to human: null
@@ -134,7 +135,7 @@ test('agent.transcript surfaces human metadata in before_prompt_build without ch
   assert.equal(dispatches.length, 1);
   assert.equal(dispatches[0].sessionKey, CANONICAL_SESSION);
   assert.ok(dispatches[0].hookResult.appendSystemContext.startsWith(DEFAULT_VOICE_SYSTEM_PROMPT + '\n\n'));
-  assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Alex (id: h_1, confidence: 0.48, sticky)'));
+  assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Alex (id: h_1, sticky)'));
   assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Recently active speakers on this device: Alex (h_1)'));
 
   // 2. Unknown speaker
@@ -217,7 +218,7 @@ test('agent.realtime.request bootstrap surfaces speaker metadata without alterin
   });
 
   assert.equal(bootstrapped.length, 3);
-  assert.ok(bootstrapped[0].speakerContext.includes('Alex (id: h_1, confidence: 0.89)'));
+  assert.ok(bootstrapped[0].speakerContext.includes('Alex (id: h_1)'));
   assert.match(bootstrapped[1].speakerContext, /unknown speaker/i);
   assert.equal(bootstrapped[2].speakerContext, undefined);
   assert.equal(sent.every((frame) => frame.error === undefined), true);
