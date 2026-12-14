@@ -104,16 +104,16 @@ export function formatHumanPromptContext(humanCtx: TurnHumanContext | undefined)
 
   const lines: string[] = [];
   if (humanCtx.human) {
-    const stickyNote = humanCtx.human.sticky ? ", sticky" : "";
+    const stickyNote = humanCtx.human.sticky ? " (sticky)" : "";
     lines.push(
-      `Vauxr speaker identification: ${humanCtx.human.name} (id: ${humanCtx.human.id}${stickyNote}).`,
+      `Vauxr speaker identification: ${humanCtx.human.name}${stickyNote}.`,
     );
   } else {
     lines.push("Vauxr speaker identification: unknown speaker (unrecognized voice).");
   }
 
   if (humanCtx.activeHumans.length > 0) {
-    const names = humanCtx.activeHumans.map((h) => `${h.name} (${h.id})`).join(", ");
+    const names = humanCtx.activeHumans.map((h) => h.name).join(", ");
     lines.push(`Recently active speakers on this device: ${names}.`);
   }
 
