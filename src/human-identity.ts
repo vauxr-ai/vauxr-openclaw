@@ -106,10 +106,10 @@ export function formatHumanPromptContext(humanCtx: TurnHumanContext | undefined)
   if (humanCtx.human) {
     const stickyNote = humanCtx.human.sticky ? " (sticky)" : "";
     lines.push(
-      `Vauxr speaker identification: ${humanCtx.human.name}${stickyNote}.`,
+      `Human voiceprint match: ${humanCtx.human.name}${stickyNote}.`,
     );
   } else {
-    lines.push("Vauxr speaker identification: unknown speaker (unrecognized voice).");
+    lines.push("Human voiceprint match: unknown (unrecognized voice).");
   }
 
   if (humanCtx.activeHumans.length > 0) {
