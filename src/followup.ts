@@ -4,6 +4,13 @@ import { performance } from "node:perf_hooks";
 const REPLAY_TTL_MS = 15 * 60_000;
 const MAX_WAKE_IDS = 1024;
 const MAX_TEXT_LENGTH = 4096;
+const TRUSTED_WAKE_SOURCE_TOOLS = new Set([
+  "sessions_send",
+  "subagent_announce",
+  "subagent_settle",
+  "agent_harness_completion",
+  "agent_harness_task",
+]);
 
 interface Wake { deviceId: string; runId: string; key: string; claimed: boolean; verified: boolean }
 interface WakeContext {
@@ -44,7 +51,7 @@ export class FollowupGate {
     }
     if (!canRemember || source?.kind !== "inter_session" || !source.sourceSessionKey ||
         source.sourceSessionKey === sessionKey ||
-        (source.sourceTool !== "sessions_send" && source.sourceTool !== "subagent_announce" && source.sourceTool !== "subagent_settle")) return;
+        !source.sourceTool || !TRUSTED_WAKE_SOURCE_TOOLS.has(source.sourceTool)) return;
     if (ctx.channel === "vauxr" &&
         [ctx.chatId, ctx.channelId].some(target => target && target !== deviceId && target !== sessionKey)) return;
     this.active.set(sessionKey, new Set([runId]));

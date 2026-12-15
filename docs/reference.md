@@ -85,7 +85,8 @@ It rejects names, unknown/offline IDs and malformed or mismatched addresses.
 Resolution is not permission to speak.
 
 With conversation hooks enabled, trusted inter-session provenance
-(`sessions_send`, `subagent_announce`, or `subagent_settle`) can open a
+(`sessions_send`, `subagent_announce`, `subagent_settle`,
+`agent_harness_completion`, or `agent_harness_task`) can open a
 send window for the duration of the receiving run. Run completion, a new voice turn,
 or socket disconnect revokes the window. The explicit message
 must come from that session and name the same device. The plugin checks the
