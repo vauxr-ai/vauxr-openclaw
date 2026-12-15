@@ -70,6 +70,13 @@ interface ActiveVauxrTurn {
   spokenPreambleItems?: Set<string>;
 }
 
+interface PendingTranscript {
+  deviceId: string;
+  text: string;
+  deviceDisplayName?: unknown;
+  humanContext?: TurnHumanContext;
+}
+
 interface OutboundTurnContext {
   bridge: VauxrBridge;
   turn: ActiveVauxrTurn;
@@ -129,6 +136,9 @@ export class VauxrBridge {
   // session key: a retired dispatch can still emit events for that session.
   private activeRuns = new Map<string, ActiveVauxrTurn>(); // deviceId → turn
   private runIdToTurn = new Map<string, ActiveVauxrTurn>(); // sdkRunId → turn
+  // Single-slot latest-wins replacement queue per device while an in-flight
+  // OpenClaw turn is still holding the session lane.
+  private pendingTranscripts = new Map<string, PendingTranscript>(); // deviceId → queued replacement
   // Per-device silent-reply sentinel state. "NO_REPLY" often arrives split
   // across streaming deltas (e.g. "NO" then "_REPLY"), so we buffer until
   // the accumulated text either matches the sentinel (suppress the whole
@@ -204,20 +214,22 @@ export class VauxrBridge {
     }
     this.voiceActionRequests.clear();
     this.activeRuns.clear(); this.runIdToTurn.clear();
+    this.pendingTranscripts.clear();
     this.sentinelBuffer.clear(); this.sentinelMode.clear();
     this.followups.clear();
     for (const result of this.followupResults.values()) result.settle(false);
   }
 
-  // Retires a single device's active turn before dispatching a replacement
-  // transcript. Does not emit a stale agent.response.end so the replacement
+  // Retires a single device's active turn before queuing a replacement
+  // transcript. Leaves the retired turn in activeRuns until its OpenClaw
+  // dispatch settles so the session lane is released before the replacement
+  // dispatches. Does not emit a stale agent.response.end so the replacement
   // turn owns the device's next response frames cleanly.
   private retireDeviceTurn(deviceId: string): void {
     const existing = this.activeRuns.get(deviceId);
     if (!existing) return;
     existing.retired = true;
     existing.terminalSent = true;
-    this.activeRuns.delete(deviceId);
     this.sentinelBuffer.delete(deviceId);
     this.sentinelMode.delete(deviceId);
     for (const [rid, turn] of this.runIdToTurn) {
@@ -314,17 +326,24 @@ export class VauxrBridge {
         break;
       case "agent.transcript":
         if (frame.deviceId && frame.text) {
+          const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
           if (this.activeRuns.has(frame.deviceId)) {
             this.api.logger.info(
-              "[vauxr-bridge] Retiring active voice turn for replacement transcript",
+              "[vauxr-bridge] Retiring active voice turn and queuing replacement transcript until session lane settles",
             );
             this.retireDeviceTurn(frame.deviceId);
+            this.pendingTranscripts.set(frame.deviceId, {
+              deviceId: frame.deviceId,
+              text: frame.text,
+              deviceDisplayName: frame.deviceDisplayName,
+              humanContext,
+            });
+            break;
           }
-          const humanContext = parseTurnHumanContext(frame.human, frame.active_humans);
           // Never let a dispatch failure escape the ws message handler: an
           // unhandled rejection here takes down the whole gateway process.
           void this.dispatchTranscript(frame.deviceId, frame.text, frame.deviceDisplayName, undefined, humanContext).catch(
-            (err) => {
+            () => {
               this.api.logger.warn(
                 "[vauxr-bridge] Transcript dispatch failed",
               );
@@ -600,14 +619,28 @@ export class VauxrBridge {
       this.finishVoiceTurn(activeTurn, "Transcript dispatch failed");
     } finally {
       // Inbound dispatch has finished and deferred custody was disallowed.
-      // An unresolved retired dispatch can finish after a replacement starts;
-      // only the owning turn may clear correlation state.
-      if (this.ownsTurn(activeTurn)) {
+      // Only the turn still occupying activeRuns for this device may clear
+      // correlation state and hand off the freed session lane to a queued
+      // replacement transcript.
+      if (this.activeRuns.get(deviceId) === activeTurn) {
         this.activeRuns.delete(deviceId);
         this.sentinelBuffer.delete(deviceId);
         this.sentinelMode.delete(deviceId);
         for (const [rid, turn] of this.runIdToTurn) {
           if (turn === activeTurn) this.runIdToTurn.delete(rid);
+        }
+        const pending = this.pendingTranscripts.get(deviceId);
+        if (pending) {
+          this.pendingTranscripts.delete(deviceId);
+          if (this.authenticated && this.ws?.readyState === WebSocket.OPEN) {
+            void this.dispatchTranscript(pending.deviceId, pending.text, pending.deviceDisplayName, undefined, pending.humanContext).catch(
+              () => {
+                this.api.logger.warn(
+                  "[vauxr-bridge] Transcript dispatch failed",
+                );
+              },
+            );
+          }
         }
       }
     }
@@ -790,13 +823,13 @@ export class VauxrBridge {
   }
 
   ownsTurn(turn: ActiveVauxrTurn): boolean {
-    return this.activeRuns.get(turn.deviceId) === turn;
+    return !turn.retired && this.activeRuns.get(turn.deviceId) === turn;
   }
 
   /** Return parsed speaker identification metadata for an active voice turn in this session. */
   activeHumanContextForSession(sessionKey: string): TurnHumanContext | undefined {
     for (const turn of this.activeRuns.values()) {
-      if (turn.sessionKey === sessionKey) return turn.humanContext;
+      if (!turn.retired && turn.sessionKey === sessionKey) return turn.humanContext;
     }
     return undefined;
   }
@@ -880,7 +913,10 @@ export class VauxrBridge {
   // Drop output from retired protocol runs, even if an old SDK operation finishes
   // after reconnect. No offline queue or replay is provided by this transport.
   private send(frame: VauxrOutboundFrame): void {
-    if ("runId" in frame && this.activeRuns.get(frame.deviceId)?.protocolRunId !== frame.runId) return;
+    if ("runId" in frame) {
+      const current = this.activeRuns.get(frame.deviceId);
+      if (!current || current.retired || current.protocolRunId !== frame.runId) return;
+    }
     if (this.authenticated && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(frame));
     }
