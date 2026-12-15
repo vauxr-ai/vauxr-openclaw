@@ -21,7 +21,7 @@ test('parseTurnHumanContext matches Vauxr wire contract and sanitizes malformed 
   // Explicit "unknown" with empty active_humans
   const unknown = parseTurnHumanContext('unknown', []);
   assert.deepEqual(unknown, { present: true, human: null, activeHumans: [] });
-  assert.match(formatHumanPromptContext(unknown), /unknown speaker/i);
+  assert.match(formatHumanPromptContext(unknown), /Human voiceprint match: unknown/i);
 
   // Identified sticky human + active_humans (invalid entry dropped)
   const parsed = parseTurnHumanContext(
@@ -42,8 +42,10 @@ test('parseTurnHumanContext matches Vauxr wire contract and sanitizes malformed 
   assert.equal(parsed.activeHumans.length, 1);
   assert.equal(parsed.activeHumans[0].avatar_url, '/api/humans/h_1/avatar');
   const formatted = formatHumanPromptContext(parsed);
-  assert.ok(formatted.includes('Alex (id: h_1, confidence: 0.84, sticky)'));
-  assert.ok(formatted.includes('Recently active speakers on this device: Alex (h_1)'));
+  assert.ok(formatted.includes('Human voiceprint match: Alex (sticky).'));
+  assert.ok(!formatted.includes('confidence:'));
+  assert.ok(!formatted.includes('h_1'));
+  assert.ok(formatted.includes('Recently active speakers on this device: Alex.'));
 
   // Malformed payloads fail closed to human: null
   for (const bad of [
@@ -134,8 +136,8 @@ test('agent.transcript surfaces human metadata in before_prompt_build without ch
   assert.equal(dispatches.length, 1);
   assert.equal(dispatches[0].sessionKey, CANONICAL_SESSION);
   assert.ok(dispatches[0].hookResult.appendSystemContext.startsWith(DEFAULT_VOICE_SYSTEM_PROMPT + '\n\n'));
-  assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Alex (id: h_1, confidence: 0.48, sticky)'));
-  assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Recently active speakers on this device: Alex (h_1)'));
+  assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Human voiceprint match: Alex (sticky).'));
+  assert.ok(dispatches[0].hookResult.appendSystemContext.includes('Recently active speakers on this device: Alex.'));
 
   // 2. Unknown speaker
   runtime.bridge.handleFrame({
@@ -149,7 +151,7 @@ test('agent.transcript surfaces human metadata in before_prompt_build without ch
 
   assert.equal(dispatches.length, 2);
   assert.equal(dispatches[1].sessionKey, CANONICAL_SESSION);
-  assert.match(dispatches[1].hookResult.appendSystemContext, /unknown speaker/i);
+  assert.match(dispatches[1].hookResult.appendSystemContext, /Human voiceprint match: unknown/i);
 
   // 3. No human fields on frame (no humans enrolled) -> exact default voice prompt, unchanged
   runtime.bridge.handleFrame({
@@ -217,8 +219,8 @@ test('agent.realtime.request bootstrap surfaces speaker metadata without alterin
   });
 
   assert.equal(bootstrapped.length, 3);
-  assert.ok(bootstrapped[0].speakerContext.includes('Alex (id: h_1, confidence: 0.89)'));
-  assert.match(bootstrapped[1].speakerContext, /unknown speaker/i);
+  assert.ok(bootstrapped[0].speakerContext.includes('Human voiceprint match: Alex.'));
+  assert.match(bootstrapped[1].speakerContext, /Human voiceprint match: unknown/i);
   assert.equal(bootstrapped[2].speakerContext, undefined);
   assert.equal(sent.every((frame) => frame.error === undefined), true);
 });
