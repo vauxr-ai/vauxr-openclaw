@@ -290,6 +290,92 @@ test('confirmation expiry is bounded and cannot retry or turn a late ACK into su
   assert.equal(frames.length, 1);
 });
 
+test('codex-native harness completion wake delivers outbound text after retired voice turn while enforcing boundaries', async t => {
+  const { bridge, frames, emit, outbound, result } = fixture(t);
+  const stale = /Vauxr voice turn is no longer available/;
+  const codexRunId = 'announce:codex-native:01a277a9-8aa8-7842-a600-f701c4fc1647:codex-thread:01a277a9-d9a4-7f23-a1e6-360cf3aba072:turn:01a277a9-d9ad-7653-b9ca-ff5c36719e78:succeeded';
+  const codexWake = (overrides = {}) => ({
+    sessionKey: A,
+    runId: codexRunId,
+    channel: 'vauxr',
+    chatId: A,
+    channelId: A,
+    inputProvenance: {
+      kind: 'inter_session',
+      sourceTool: 'agent_harness_completion',
+      sourceSessionKey: 'codex-thread:01a277a9-d9a4-7f23-a1e6-360cf3aba072',
+    },
+    ...overrides,
+  });
+
+  // Security boundaries reject invalid provenance, self-wake, unknown tools, and mismatched targets.
+  assert.equal(await bridge.openFollowup(codexWake({
+    runId: 'announce:codex-native:bad-kind',
+    inputProvenance: { kind: 'internal_system', sourceTool: 'agent_harness_completion', sourceSessionKey: 'codex-thread:child' },
+  })), undefined);
+  assert.equal(await bridge.openFollowup(codexWake({
+    runId: 'announce:codex-native:self-wake',
+    inputProvenance: { kind: 'inter_session', sourceTool: 'agent_harness_completion', sourceSessionKey: A },
+  })), undefined);
+  assert.equal(await bridge.openFollowup(codexWake({
+    runId: 'announce:codex-native:missing-source',
+    inputProvenance: { kind: 'inter_session', sourceTool: 'agent_harness_completion' },
+  })), undefined);
+  assert.equal(await bridge.openFollowup(codexWake({
+    runId: 'announce:codex-native:unknown-tool',
+    inputProvenance: { kind: 'inter_session', sourceTool: 'exec', sourceSessionKey: 'codex-thread:child' },
+  })), undefined);
+  assert.equal(await bridge.openFollowup(codexWake({
+    runId: 'announce:codex-native:wrong-chat',
+    chatId: DEVICE_B,
+  })), undefined);
+
+  // Reproduce a voice turn whose ALS context retires before the codex-native announce resumes.
+  let release;
+  const retired = new Promise(resolve => { release = resolve; });
+  let resumed;
+  bridge.api.runtime.channel.reply.dispatchReplyFromConfig = async () => {
+    resumed = retired.then(async () => {
+      assert.equal(currentTurnContextState(), 'retired');
+      await assert.rejects(outbound(), stale);
+      assert.equal(await bridge.openFollowup(codexWake()), DEVICE_A);
+      await assert.rejects(outbound({ to: DEVICE_B }), stale);
+      await assert.rejects(outbound({ sessionKey: B }), stale);
+      assert.equal(frames.length, 0);
+
+      const pending = outbound({ text: 'Codex subagent finished.' });
+      assert.equal(frames.length, 1);
+      assert.equal(frames[0].wire.type, 'agent.followup');
+      assert.equal(frames[0].wire.deviceId, DEVICE_A);
+      assert.equal(frames[0].wire.text, 'Codex subagent finished.');
+      result(frames[0].wire, 'played');
+      assert.equal((await pending).messageId, frames[0].wire.idempotencyKey);
+
+      // Single-claim and lifecycle close still hold after delivery.
+      await assert.rejects(outbound(), stale);
+      emit({ runId: codexRunId, stream: 'lifecycle', data: { phase: 'end' } });
+      assert.equal(await bridge.openFollowup(codexWake()), undefined);
+
+      // Sibling agent_harness_task inter-session wake is also admitted cleanly.
+      const taskRunId = 'announce:codex-native:task-followup';
+      assert.equal(await bridge.openFollowup(codexWake({
+        runId: taskRunId,
+        inputProvenance: { kind: 'inter_session', sourceTool: 'agent_harness_task', sourceSessionKey: 'codex-thread:task-child' },
+      })), DEVICE_A);
+      const taskReply = outbound({ text: 'Harness task complete.' });
+      result(frames[1].wire, 'held');
+      assert.equal((await taskReply).messageId, frames[1].wire.idempotencyKey);
+      emit({ runId: taskRunId, stream: 'lifecycle', data: { phase: 'end' } });
+      await assert.rejects(outbound(), stale);
+    });
+  };
+  await bridge.dispatchTranscript(DEVICE_A, 'delegate to codex');
+  assert.equal(frames.splice(0, 1)[0].wire.type, 'agent.response.end');
+  release();
+  await resumed;
+  assert.equal(frames.length, 2);
+});
+
 test('yielded settle accepts only canonical context matching its exact device and producer session', async t => {
   const { bridge, frames, emit, outbound, result } = fixture(t);
   const context = runId => ({ ...wake(runId, 'subagent_settle'), channel: 'vauxr', chatId: A, channelId: A });
