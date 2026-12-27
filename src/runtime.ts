@@ -29,8 +29,8 @@ export class VauxrRuntime {
   openFollowup(ctx: Parameters<VauxrBridge["openFollowup"]>[0]): Promise<string | undefined> {
     return this.bridge.openFollowup(ctx);
   }
-  deliverFollowup(sessionKey: string | undefined, deviceId: string, text: string): Promise<string> {
-    return this.bridge.deliverFollowup(sessionKey, deviceId, text);
+  deliverFollowup(deviceId: string, text: string): Promise<string> {
+    return this.bridge.deliverFollowup(deviceId, text);
   }
   activeHumanContextForSession(sessionKey: string): TurnHumanContext | undefined {
     return this.bridge.activeHumanContextForSession(sessionKey);

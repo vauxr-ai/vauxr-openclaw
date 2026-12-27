@@ -7,7 +7,6 @@ import { endpoints } from "./transport.js";
 import type { VauxrAuth } from "./auth.js";
 import type { OpenClawPluginApi, OpenClawConfig } from "openclaw/plugin-sdk/core";
 import type { MsgContext } from "openclaw/plugin-sdk/reply-runtime";
-import { FollowupGate } from "./followup.js";
 import { VauxrAPIClient } from "./api-client.js";
 
 /** Vauxr protocol frames sent by vauxr to the channel plugin */
@@ -90,10 +89,13 @@ export function currentTurnContextState(): "absent" | "active" | "retired" {
   return context.bridge.ownsTurn(context.turn) ? "active" : "retired";
 }
 
-export class FollowupNotEligibleError extends Error {
-  constructor() {
-    super("No active Vauxr voice turn or eligible follow-up for outbound text");
-  }
+export interface FollowupPromptContext {
+  sessionKey?: string;
+  runId?: string;
+  chatId?: string;
+  channel?: string;
+  channelId?: string;
+  inputProvenance?: { kind: string; sourceSessionKey?: string; sourceTool?: string };
 }
 
 /** Deliver message-tool text only to the exact voice turn that invoked it. */
@@ -116,6 +118,7 @@ const SILENT_REPLY_SENTINEL = "NO_REPLY";
 // spend up to 15s bootstrapping before audio starts, and replies only after
 // playback. Bound the tool wait rather than waiting out the server's full TTS budget.
 const FOLLOWUP_CONFIRMATION_MS = 20_000;
+const MAX_FOLLOWUP_TEXT_LENGTH = 4096;
 
 /** Owns authenticated socket output, not SDK task cancellation or device playback.
  * A bridge survives socket reconnect; realtime deduplication survives with it.
@@ -150,7 +153,6 @@ export class VauxrBridge {
   private voiceActionRequests = new Map<string, { deviceId: string; resolve: (result: unknown) => void;
     reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private generation = 0;
-  private readonly followups = new FollowupGate();
   private readonly deviceRoster?: VauxrAPIClient;
   private readonly followupResults = new Map<string, {
     deviceId: string;
@@ -216,7 +218,6 @@ export class VauxrBridge {
     this.activeRuns.clear(); this.runIdToTurn.clear();
     this.pendingTranscripts.clear();
     this.sentinelBuffer.clear(); this.sentinelMode.clear();
-    this.followups.clear();
     for (const result of this.followupResults.values()) result.settle(false);
   }
 
@@ -478,7 +479,6 @@ export class VauxrBridge {
     // Register before dispatch so onAgentEvent can correlate any event the
     // agent runtime emits for this turn back to the originating device.
     const activeTurn: ActiveVauxrTurn = { deviceId, sessionKey, humanContext, protocolRunId, collect, outboundSequence: 0 };
-    this.followups.revoke(sessionKey);
     this.activeRuns.set(deviceId, activeTurn);
 
     // Minimal inbound context. Voice channels don't carry replies, media,
@@ -648,12 +648,6 @@ export class VauxrBridge {
 
   private subscribeAgentEvents(): void {
     this.unsubscribeEvents = this.api.runtime.events.onAgentEvent((event) => {
-      // Lifecycle establishes when the wake closes, not which text was
-      // committed to chat. Never promote assistant snapshots to speech.
-      if (event.stream === "error" ||
-          (event.stream === "lifecycle" && ["end", "error"].includes(String(event.data["phase"])))) {
-        this.followups.close(event.runId);
-      }
       // Only the dispatch that owns this SDK run can register it. Late
       // starts/events from a retired turn cannot latch onto its replacement.
       const active = this.runIdToTurn.get(event.runId);
@@ -782,44 +776,59 @@ export class VauxrBridge {
     } catch { return false; }
   }
 
-  async openFollowup(ctx: Parameters<FollowupGate["open"]>[0]): Promise<string | undefined> {
-    const { runId, sessionKey } = ctx;
-    if (!runId || !sessionKey) return;
+  async openFollowup(ctx: FollowupPromptContext): Promise<string | undefined> {
+    const { sessionKey, inputProvenance: source } = ctx;
+    if (!sessionKey) return;
     const deviceId = deviceIdFromVoiceSession(resolveTargetAgentId(this.api.config), sessionKey);
     if (!deviceId) return;
-    if (!this.followups.open(ctx, deviceId)) return;
-
-    if (!await this.isConnectedDevice(deviceId) || this.activeRuns.has(deviceId)) {
-      this.followups.revoke(sessionKey, runId);
+    if (source?.kind !== "inter_session" || !source.sourceSessionKey || source.sourceSessionKey === sessionKey) {
       return;
     }
-    if (this.followups.verify(sessionKey, runId)) return deviceId;
+    if (ctx.channel === "vauxr" &&
+        [ctx.chatId, ctx.channelId].some(target => target && target !== deviceId && target !== sessionKey)) {
+      return;
+    }
+    if (this.activeRuns.has(deviceId) || !await this.isConnectedDevice(deviceId)) {
+      return;
+    }
+    return deviceId;
   }
 
-  async deliverFollowup(sessionKey: string | undefined, deviceId: string, text: string): Promise<string> {
-    const socket = this.ws;
-    if (!sessionKey || !this.authenticated || socket?.readyState !== WebSocket.OPEN ||
-        this.activeRuns.has(deviceId) || this.followupResults.size >= 128) {
-      throw new FollowupNotEligibleError();
+  async deliverFollowup(deviceId: string, text: string): Promise<string> {
+    if (typeof deviceId !== "string" || !isCanonicalDeviceId(deviceId)) {
+      throw new Error("Invalid or missing Vauxr target device ID");
     }
-    const claim = this.followups.claim(sessionKey, deviceId, text);
-    if (!claim) throw new FollowupNotEligibleError();
+    const safeText = typeof text === "string" ? text.trim() : "";
+    if (!safeText || safeText.length > MAX_FOLLOWUP_TEXT_LENGTH || /\bNO_REPLY\b/i.test(safeText)) {
+      throw new Error("Invalid Vauxr outbound text");
+    }
+    const socket = this.ws;
+    if (!this.authenticated || socket?.readyState !== WebSocket.OPEN) {
+      throw new Error("Vauxr bridge is not connected");
+    }
+    if (this.activeRuns.has(deviceId)) {
+      throw new Error("Vauxr voice turn is already active for this device");
+    }
+    if (this.followupResults.size >= 128) {
+      throw new Error("Too many pending Vauxr announcements");
+    }
+    const idempotencyKey = crypto.randomUUID();
     const accepted = await new Promise<boolean>(resolve => {
       const settle = (ok: boolean) => {
         clearTimeout(timer);
-        this.followupResults.delete(claim.key);
+        this.followupResults.delete(idempotencyKey);
         resolve(ok);
       };
       const timer = setTimeout(() => settle(false), FOLLOWUP_CONFIRMATION_MS);
-      this.followupResults.set(claim.key, { deviceId, settle });
+      this.followupResults.set(idempotencyKey, { deviceId, settle });
       try {
         socket.send(JSON.stringify({
-          type: "agent.followup", deviceId, idempotencyKey: claim.key, text: claim.text,
+          type: "agent.followup", deviceId, idempotencyKey, text: safeText,
         } satisfies VauxrOutboundFrame), error => { if (error) settle(false); });
       } catch { settle(false); }
     });
     if (!accepted) throw new Error("Vauxr follow-up not confirmed; preserve the chat reply and do not retry");
-    return claim.key;
+    return idempotencyKey;
   }
 
   ownsTurn(turn: ActiveVauxrTurn): boolean {
