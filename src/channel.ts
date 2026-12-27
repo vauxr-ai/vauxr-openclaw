@@ -1,6 +1,6 @@
 import { createChatChannelPlugin, createChannelPluginBase } from "openclaw/plugin-sdk/core";
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from "./defaults.js";
-import { currentTurnContextState, deliverCurrentTurnText, FollowupNotEligibleError, resolveTargetAgentId } from "./bridge.js";
+import { currentTurnContextState, deliverCurrentTurnText, resolveTargetAgentId } from "./bridge.js";
 import { createTopLevelChannelConfigBase } from "openclaw/plugin-sdk/channel-config-helpers";
 import { deviceIdFromVoiceSession, isCanonicalDeviceId } from "./voice_context.js";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
@@ -74,21 +74,18 @@ export const vauxrPlugin = createChatChannelPlugin<VauxrAccount>({
         if (signal?.aborted) throw signal.reason ?? new Error("Vauxr outbound send aborted");
         const turn = currentTurnContextState();
         if (turn === "active") return { messageId: deliverCurrentTurnText(to, text) };
-        const unavailable = () => new Error(turn === "retired"
-          ? "Vauxr voice turn is no longer available for outbound text"
-          : "No active Vauxr voice turn for outbound text");
-        const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
-        if (!runtime || ctx.silent) throw unavailable();
-        // Current hosts project the producer session; older SDK typings omit it.
-        const sessionKey = "sessionKey" in ctx && typeof ctx.sessionKey === "string" ? ctx.sessionKey : undefined;
-        try {
-          return { messageId: await runtime.deliverFollowup(sessionKey, to, text) };
-        } catch (error) {
-          // Detached continuations can inherit ALS after the original turn
-          // retires. Only admission failures should read as stale-turn errors.
-          if (turn === "retired" && error instanceof FollowupNotEligibleError) throw unavailable();
-          throw error;
+        if (ctx.silent) {
+          throw new Error(turn === "retired"
+            ? "Vauxr voice turn is no longer available for outbound text"
+            : "Vauxr outbound text suppressed for silent send");
         }
+        const runtime = (globalThis as { __vauxrRuntime?: import("./runtime.js").VauxrRuntime }).__vauxrRuntime;
+        if (!runtime) {
+          throw new Error(turn === "retired"
+            ? "Vauxr voice turn is no longer available for outbound text"
+            : "Vauxr bridge is not connected for outbound text");
+        }
+        return { messageId: await runtime.deliverFollowup(to, text) };
       },
     },
   },

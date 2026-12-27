@@ -147,10 +147,10 @@ test('gateway publishes actual states and abort stops service without status cre
   delete globalThis.__vauxrRuntime;
 });
 
-test('outbound text refuses to claim delivery without its originating voice turn', async () => {
+test('outbound text fails cleanly when the Vauxr bridge runtime is not connected', async () => {
   await assert.rejects(
     vauxrPlugin.outbound.sendText({ cfg: config(), to: 'device-1', text: 'orphaned progress' }),
-    /No active Vauxr voice turn/,
+    /Vauxr bridge is not connected/,
   );
 });
 
